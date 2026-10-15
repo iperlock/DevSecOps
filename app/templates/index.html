@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Welcome - SecDesk HelpDesk{% endblock %}
+
+{% block content %}
+<div class="card" style="text-align: center; padding: 3rem 1.5rem; background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);">
+  <h1 style="font-size: 2.25rem; font-weight: 800; color: #0f172a; margin-bottom: 0.75rem;">
+    Enterprise Incident &amp; IT HelpDesk Platform
+  </h1>
+  <p style="font-size: 1.1rem; color: #475569; max-width: 650px; margin: 0 auto 1.75rem;">
+    Secure ticketing system designed for TEK-UP ING-5-SSIR DevSecOps lifecycle verification, role-based incident tracking, and automated CI/CD pipeline scanning.
+  </p>
+  <div>
+    <a href="{{ url_for('auth.login') }}" class="btn btn-primary" style="padding: 0.65rem 1.5rem; font-size: 1rem; margin-right: 0.5rem;">Log In to Portal</a>
+    <a href="{{ url_for('auth.register') }}" class="btn btn-secondary" style="padding: 0.65rem 1.5rem; font-size: 1rem;">Create Account</a>
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <span class="stat-label">Security Focus</span>
+    <span class="stat-value" style="font-size: 1.25rem; color: #0284c7;">RBAC Authentication</span>
+    <p style="font-size: 0.8rem; color: #64748b; margin-top: 0.5rem;">Granular User and Admin roles with session security.</p>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Pipeline Ready</span>
+    <span class="stat-value" style="font-size: 1.25rem; color: #059669;">CI/CD Hardened</span>
+    <p style="font-size: 0.8rem; color: #64748b; margin-top: 0.5rem;">Pre-configured for Gitleaks, Semgrep SAST, and Trivy SCA.</p>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Audit &amp; Telemetry</span>
+    <span class="stat-value" style="font-size: 1.25rem; color: #d97706;">Structured Logging</span>
+    <p style="font-size: 0.8rem; color: #64748b; margin-top: 0.5rem;">All actions audited for Prometheus metrics and Loki log aggregation.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3 class="card-title" style="margin-bottom: 0.75rem;">Demo Test Accounts (Fictional Data)</h3>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Role</th>
+        <th>Username</th>
+        <th>Email</th>
+        <th>Password</th>
+        <th>Department</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="badge badge-critical">ADMIN</span></td>
+        <td><code>admin</code></td>
+        <td>admin@tekup.tn</td>
+        <td><code>AdminPass2026!</code></td>
+        <td>Cybersecurity &amp; IT Ops</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-open">USER</span></td>
+        <td><code>alice</code></td>
+        <td>alice.smith@tekup.tn</td>
+        <td><code>AliceSecure#1</code></td>
+        <td>Software Engineering</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-open">USER</span></td>
+        <td><code>bob</code></td>
+        <td>bob.martin@tekup.tn</td>
+        <td><code>BobSupport$2</code></td>
+        <td>DevOps &amp; Cloud</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}

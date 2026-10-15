@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - SecDesk HelpDesk{% endblock %}
+
+{% block content %}
+<div class="card-header" style="border: none; padding: 0; margin-bottom: 1.5rem;">
+  <div>
+    <h1 style="font-size: 1.75rem; font-weight: 800; color: #0f172a;">Support Ticket Dashboard</h1>
+    <p style="color: #64748b; font-size: 0.9rem;">
+      {% if session.get('role') == 'admin' %}
+        Viewing all organization support requests across departments (Admin View).
+      {% else %}
+        Viewing tickets submitted by {{ session.get('username') }}.
+      {% endif %}
+    </p>
+  </div>
+  <div>
+    <a href="{{ url_for('tickets.create_ticket') }}" class="btn btn-primary">+ Create Ticket</a>
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <span class="stat-label">Total Tickets</span>
+    <span class="stat-value">{{ counts.total }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Open Issues</span>
+    <span class="stat-value" style="color: #0284c7;">{{ counts.open }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">In Progress</span>
+    <span class="stat-value" style="color: #d97706;">{{ counts.in_progress }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Resolved / Closed</span>
+    <span class="stat-value" style="color: #059669;">{{ counts.resolved }}</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div style="display: flex; gap: 0.5rem; align-items: center;">
+      <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Filter Status:</span>
+      <a href="{{ url_for('tickets.dashboard', status='all', category=category_filter) }}"
+         class="btn {% if status_filter == 'all' %}btn-primary{% else %}btn-secondary{% endif %}" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;">All</a>
+      <a href="{{ url_for('tickets.dashboard', status='Open', category=category_filter) }}"
+         class="btn {% if status_filter == 'Open' %}btn-primary{% else %}btn-secondary{% endif %}" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;">Open</a>
+      <a href="{{ url_for('tickets.dashboard', status='In Progress', category=category_filter) }}"
+         class="btn {% if status_filter == 'In Progress' %}btn-primary{% else %}btn-secondary{% endif %}" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;">In Progress</a>
+      <a href="{{ url_for('tickets.dashboard', status='Resolved', category=category_filter) }}"
+         class="btn {% if status_filter == 'Resolved' %}btn-primary{% else %}btn-secondary{% endif %}" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;">Resolved</a>
+    </div>
+
+    <!-- Quick API Search (demonstrating VULN-01 endpoint integration) -->
+    <div style="display: flex; gap: 0.5rem;">
+      <input type="text" id="apiSearchInput" class="form-control" placeholder="Search ticket title or body..." style="width: 260px; font-size: 0.85rem;">
+      <button onclick="performApiSearch()" class="btn btn-secondary" style="font-size: 0.85rem;">Search</button>
+    </div>
+  </div>
+
+  <div id="searchResultsArea" style="display: none; margin-bottom: 1rem; padding: 0.75rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <span id="searchResultCount" style="font-size: 0.85rem; font-weight: 600; color: #166534;"></span>
+      <button onclick="resetSearch()" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.8rem; font-weight: 600;">Clear</button>
+    </div>
+    <div id="searchItems" style="margin-top: 0.5rem;"></div>
+  </div>
+
+  {% if tickets %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width: 60px;">ID</th>
+          <th>Title</th>
+          <th>Category</th>
+          <th>Priority</th>
+          <th>Status</th>
+          <th>Submitted By</th>
+          <th>Date</th>
+          <th style="text-align: right;">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in tickets %}
+          <tr>
+            <td><strong>#{{ t.id }}</strong></td>
+            <td>
+              <a href="{{ url_for('tickets.ticket_detail', ticket_id=t.id) }}" style="color: #0284c7; font-weight: 600; text-decoration: none;">
+                {{ t.title }}
+              </a>
+            </td>
+            <td><span style="font-size: 0.8rem; color: #475569;">{{ t.category }}</span></td>
+            <td>
+              {% if t.priority == 'Critical' %}
+                <span class="badge badge-critical">Critical</span>
+              {% elif t.priority == 'High' %}
+                <span class="badge badge-high">High</span>
+              {% elif t.priority == 'Medium' %}
+                <span class="badge badge-medium">Medium</span>
+              {% else %}
+                <span class="badge badge-low">Low</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if t.status == 'Open' %}
+                <span class="badge badge-open">Open</span>
+              {% elif t.status == 'In Progress' %}
+                <span class="badge badge-progress">In Progress</span>
+              {% elif t.status == 'Resolved' %}
+                <span class="badge badge-resolved">Resolved</span>
+              {% else %}
+                <span class="badge badge-closed">Closed</span>
+              {% endif %}
+            </td>
+            <td><span style="font-size: 0.85rem;">{{ t.author_name }}</span></td>
+            <td><span style="font-size: 0.8rem; color: #64748b;">{{ t.created_at|string|truncate(10, True, '') }}</span></td>
+            <td style="text-align: right;">
+              <a href="{{ url_for('tickets.ticket_detail', ticket_id=t.id) }}" class="btn btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.78rem;">View</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <div style="text-align: center; padding: 2.5rem; color: #64748b;">
+      <p style="font-size: 1.1rem; font-weight: 500;">No support tickets found.</p>
+      <p style="font-size: 0.85rem; margin-top: 0.25rem;">Create a new ticket to get started.</p>
+    </div>
+  {% endif %}
+</div>
+
+<script>
+function performApiSearch() {
+  const q = document.getElementById('apiSearchInput').value.trim();
+  if (!q) return;
+
+  fetch('/api/v1/tickets/search?q=' + encodeURIComponent(q))
+    .then(res => res.json())
+    .then(data => {
+      const area = document.getElementById('searchResultsArea');
+      const countSpan = document.getElementById('searchResultCount');
+      const itemsDiv = document.getElementById('searchItems');
+      area.style.display = 'block';
+
+      if (data.results) {
+        countSpan.innerText = `API Search returned ${data.count} result(s) for query: "${data.query}"`;
+        itemsDiv.innerHTML = data.results.map(r => `
+          <div style="padding: 0.4rem 0; border-bottom: 1px solid #bbf7d0; font-size: 0.85rem;">
+            <a href="/tickets/${r.id}" style="color: #0284c7; font-weight: 600;">#${r.id} - ${r.title}</a>
+            <span class="badge badge-${r.status.toLowerCase().replace(' ', '')}" style="margin-left: 0.5rem;">${r.status}</span>
+          </div>
+        `).join('');
+      } else if (data.error) {
+        countSpan.innerText = `API Search returned SQL Error: ${data.error}`;
+        itemsDiv.innerHTML = `<pre style="font-size: 0.75rem; color: #dc2626; background: #fee2e2; padding: 0.5rem; border-radius: 4px;">Executed Query: ${data.executed_query}</pre>`;
+      }
+    })
+    .catch(err => {
+      console.error(err);
+    });
+}
+
+function resetSearch() {
+  document.getElementById('searchResultsArea').style.display = 'none';
+  document.getElementById('apiSearchInput').value = '';
+}
+</script>
+{% endblock %}

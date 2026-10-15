@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}SecDesk HelpDesk{% endblock %} - TEK-UP DevSecOps</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <nav class="navbar">
+    <a href="{{ url_for('tickets.index') }}" class="brand">
+      <span style="font-size: 1.4rem;">🛡️</span> SecDesk Support
+    </a>
+    <div class="nav-links">
+      {% if session.get('user_id') %}
+        <a href="{{ url_for('tickets.dashboard') }}">Dashboard</a>
+        <a href="{{ url_for('tickets.create_ticket') }}">+ New Ticket</a>
+        {% if session.get('role') == 'admin' %}
+          <a href="{{ url_for('tickets.admin_panel') }}" style="color: #f59e0b; font-weight: bold;">⚡ Admin Panel</a>
+        {% endif %}
+        <span style="color: #64748b; font-size: 0.85rem;">|</span>
+        <span style="color: #e2e8f0; font-size: 0.85rem;">
+          👤 {{ session.get('username') }} (<strong>{{ session.get('role')|upper }}</strong>)
+        </span>
+        <a href="{{ url_for('auth.logout') }}" style="color: #f87171;">Logout</a>
+      {% else %}
+        <a href="{{ url_for('auth.login') }}">Login</a>
+        <a href="{{ url_for('auth.register') }}">Register</a>
+      {% endif %}
+    </div>
+  </nav>
+
+  <div class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-messages">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </div>
+
+  <footer class="footer">
+    <p>TEK-UP University &bull; ING-5-SSIR DevSecOps Project 2026 &bull; SecDesk Automated Platform</p>
+    <p style="font-size: 0.75rem; color: #64748b; margin-top: 0.25rem;">Demonstration environment with controlled security testing vectors.</p>
+  </footer>
+</body>
+</html>

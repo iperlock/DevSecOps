@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Sign In - SecDesk HelpDesk{% endblock %}
+
+{% block content %}
+<div style="max-width: 440px; margin: 2rem auto;">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Sign In to SecDesk</h2>
+    </div>
+
+    <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}">
+      <div class="form-group">
+        <label for="username">Username or Email</label>
+        <input type="text" id="username" name="username" class="form-control" placeholder="e.g. admin or alice" required autofocus>
+      </div>
+
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" class="form-control" placeholder="••••••••••••" required>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem; padding: 0.65rem;">
+        Log In
+      </button>
+    </form>
+
+    <div style="margin-top: 1.25rem; font-size: 0.85rem; color: #64748b; text-align: center;">
+      Need an account? <a href="{{ url_for('auth.register') }}" style="color: #0284c7; font-weight: 600;">Register here</a>
+    </div>
+
+    <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; font-size: 0.78rem; color: #64748b;">
+      <strong>Quick demo logins:</strong><br>
+      • Admin: <code>admin</code> / <code>AdminPass2026!</code><br>
+      • User: <code>alice</code> / <code>AliceSecure#1</code>
+    </div>
+  </div>
+</div>
+{% endblock %}
