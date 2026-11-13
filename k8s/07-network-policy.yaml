@@ -1,0 +1,103 @@
+# ==============================================================================
+# Kubernetes Network Segmentation (Zero-Trust Model)
+# Compliance: Section 4.5 (Default-Deny + Explicit Whitelisting)
+# ==============================================================================
+
+# 1. Default-Deny ALL Ingress & Egress in namespace helpdesk-prod
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: helpdesk-prod
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. Ingress & Egress Rules for HelpDesk Web Application
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-helpdesk-web
+  namespace: helpdesk-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: helpdesk-web
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow incoming HTTP traffic to web application
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5000
+  egress:
+    # 1. Allow egress to PostgreSQL database on port 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: helpdesk-db
+      ports:
+        - protocol: TCP
+          port: 5432
+    # 2. Allow DNS resolution to CoreDNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# 3. Restrictive Database Ingress Policy (No outbound egress permitted)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-db-from-app-only
+  namespace: helpdesk-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: helpdesk-db
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # PostgreSQL accepts connections ONLY from HelpDesk web pods
+    - from:
+        - podSelector:
+            matchLabels:
+              app: helpdesk-web
+      ports:
+        - protocol: TCP
+          port: 5432
+  # Zero egress allowed: prevents compromised database container from exfiltrating data
+  egress: []
+---
+# 4. Telemetry Scrape Policy for Prometheus Observability
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-telemetry-scrape
+  namespace: helpdesk-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: helpdesk-web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: monitoring
+      ports:
+        - protocol: TCP
+          port: 5000

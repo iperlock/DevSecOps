@@ -1,0 +1,80 @@
+# ==============================================================================
+# Semgrep Custom SAST Rules for SecDesk Application
+# Compliance: Section 4.3 (Static Analysis for OWASP Top 10 vulnerabilities)
+# ==============================================================================
+
+rules:
+  - id: secops-sqli-string-concatenation
+    languages: [python]
+    severity: ERROR
+    message: >-
+      CRITICAL: Detected direct SQL string concatenation or f-string in database query.
+      This introduces OWASP A03:2021 SQL Injection vulnerability. Use parameterized
+      queries with placeholders (?) instead of raw string formatting.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.execute(f"SELECT ... {$VAR} ...")
+          - pattern: $DB.execute("SELECT ... %s ..." % $VAR)
+          - pattern: $DB.execute("SELECT ... " + $VAR)
+          - pattern: $RAW_SQL = f"SELECT ... {$VAR} ..."; ...; $DB.execute($RAW_SQL)
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      owasp: "A03:2021 - Injection"
+      blocking: true
+
+  - id: secops-jinja2-unescaped-safe-filter
+    languages: [generic]
+    paths:
+      include: ["*.html", "*.jinja", "*.jinja2"]
+    severity: ERROR
+    message: >-
+      HIGH: Detected unescaped user input rendered with '| safe' filter.
+      This allows OWASP A03:2021 Stored/Reflected Cross-Site Scripting (XSS).
+      Remove the '| safe' filter or use bleach sanitization.
+    pattern: "{{ $VAR | safe }}"
+    metadata:
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      owasp: "A03:2021 - Injection"
+      blocking: true
+
+  - id: secops-insecure-direct-object-reference
+    languages: [python]
+    severity: WARNING
+    message: >-
+      HIGH: Endpoint fetches sensitive object by ID without checking current session
+      user ownership or administrative role. This allows Insecure Direct Object Reference (IDOR).
+    patterns:
+      - pattern: |
+          @$BP.route('/tickets/<int:$ID>', ...)
+          def $FUNC($ID):
+              ...
+              $TICKET = $DB.execute("SELECT ... WHERE ... id = ?", ($ID,)).fetchone()
+              ...
+              return jsonify(...)
+      - pattern-not: |
+          @$BP.route('/tickets/<int:$ID>', ...)
+          def $FUNC($ID):
+              ...
+              if ...session...:
+                  ...
+    metadata:
+      cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+      owasp: "A01:2021 - Broken Access Control"
+      blocking: true
+
+  - id: secops-hardcoded-secret-key-fallback
+    languages: [python]
+    severity: ERROR
+    message: >-
+      CRITICAL: Detected hardcoded fallback secret in configuration file.
+      Secrets must be injected dynamically via environment variables or secrets vault.
+    pattern: os.getenv($VAR, "$SECRET")
+    patterns:
+      - pattern-inside: |
+          class Config:
+              ...
+      - pattern-regex: "(?i)(fictional-helpdesk-session|fictional_token)"
+    metadata:
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+      blocking: true

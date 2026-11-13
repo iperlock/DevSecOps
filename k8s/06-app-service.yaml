@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: helpdesk-web-service
+  namespace: helpdesk-prod
+  labels:
+    app: helpdesk-web
+    app.kubernetes.io/name: helpdesk
+    app.kubernetes.io/component: backend
+spec:
+  type: NodePort
+  ports:
+    - port: 5000
+      targetPort: 5000
+      nodePort: 30080
+      name: http
+  selector:
+    app: helpdesk-web

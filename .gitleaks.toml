@@ -1,0 +1,54 @@
+# ==============================================================================
+# Gitleaks Configuration for SecDesk DevSecOps Pipeline
+# Compliance: Section 4.3 (Secret Scanning without leaking secret values)
+# ==============================================================================
+
+title = "SecDesk Gitleaks Security Rules"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlists for non-secret references and mock hashes"
+paths = [
+  '''^\.git''',
+  '''^tests/''',
+  '''^docs/''',
+  '''^extracted_specs\.txt$''',
+  '''^DevSecOps_Project_Specifications_EN\.pdf$''',
+  '''^Milestone_1_Deliverable_SecDesk\.pdf$'''
+]
+
+# Rule 1: Generic API Tokens & Secret Keys
+[[rules]]
+id = "secops-api-secret-key"
+description = "Detected Hardcoded Application Secret Key or API Token"
+regex = '''(?i)(secret_key|internal_api_key|api_token)\s*=\s*['"][a-zA-Z0-9_\-]{16,}['"]'''
+secretGroup = 0
+keywords = [
+  "secret_key",
+  "internal_api_key",
+  "api_token"
+]
+
+# Rule 2: Database Password Assignments
+[[rules]]
+id = "secops-database-password"
+description = "Detected Hardcoded Database Password in Manifest or Code"
+regex = '''(?i)(postgres_password|db_password)\s*=\s*['"][a-zA-Z0-9_\-]{8,}['"]'''
+secretGroup = 0
+keywords = [
+  "postgres_password",
+  "db_password"
+]
+
+# Rule 3: AWS Staging Access / Secret Keys
+[[rules]]
+id = "secops-aws-credentials"
+description = "Detected Exposed AWS Access Key ID"
+regex = '''(?i)(aws_access_key_id|aws_secret_access_key)\s*[:=]\s*['"][a-zA-Z0-9/+=]{16,}['"]'''
+secretGroup = 0
+keywords = [
+  "aws_access_key_id",
+  "aws_secret_access_key"
+]

@@ -1,0 +1,139 @@
+# ==============================================================================
+# GitLab CI/CD Pipeline for SecDesk DevSecOps Platform
+# Compliance: Section 4.3 & 5 (GitLab CI, Semgrep, Trivy, Gitleaks, OWASP ZAP)
+# ==============================================================================
+
+stages:
+  - build
+  - test
+  - secrets
+  - sast
+  - dependencies
+  - image_build
+  - image_scan
+  - deploy
+  - dast
+
+variables:
+  DOCKER_IMAGE_NAME: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  SECURITY_PATCH_ENABLED: "false"
+
+cache:
+  paths:
+    - .cache/pip/
+
+# ------------------------------------------------------------------------------
+# Stage 1: Build & Python Syntax Validation
+# ------------------------------------------------------------------------------
+build_job:
+  stage: build
+  image: python:3.11-alpine
+  before_script:
+    - apk add --no-cache gcc musl-dev libpq-dev
+  script:
+    - python -m compileall app/
+    - echo "Application syntax validation successful."
+
+# ------------------------------------------------------------------------------
+# Stage 2: Automated Unit & Workflow Tests
+# ------------------------------------------------------------------------------
+unit_tests:
+  stage: test
+  image: python:3.11-alpine
+  before_script:
+    - apk add --no-cache gcc musl-dev libpq-dev
+    - pip install -r requirements.txt
+  script:
+    - python -m pytest -v --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+
+# ------------------------------------------------------------------------------
+# Stage 3: Secret Scanning (Gitleaks)
+# ------------------------------------------------------------------------------
+gitleaks_scan:
+  stage: secrets
+  image:
+    name: zricethezav/gitleaks:latest
+    entrypoint: [""]
+  script:
+    - gitleaks detect --source . --config .gitleaks.toml --verbose --redact
+  allow_failure: false
+
+# ------------------------------------------------------------------------------
+# Stage 4: Static Application Security Testing (Semgrep SAST)
+# ------------------------------------------------------------------------------
+semgrep_sast:
+  stage: sast
+  image: semgrep/semgrep:latest
+  script:
+    - semgrep scan --config .semgrep.yml --config p/owasp-top-ten --error --exclude=tests/
+  allow_failure: false
+
+# ------------------------------------------------------------------------------
+# Stage 5: Dependency Vulnerability Scanning (Trivy SCA)
+# ------------------------------------------------------------------------------
+trivy_dependency_scan:
+  stage: dependencies
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - trivy fs --config trivy.yaml --exit-code 1 --severity HIGH,CRITICAL .
+  allow_failure: false
+
+# ------------------------------------------------------------------------------
+# Stage 6: Multi-Stage Container Image Build
+# ------------------------------------------------------------------------------
+docker_build:
+  stage: image_build
+  image: docker:24-cli
+  services:
+    - docker:24-dind
+  script:
+    - docker build -t $DOCKER_IMAGE_NAME .
+    - docker save $DOCKER_IMAGE_NAME -o image.tar
+  artifacts:
+    paths:
+      - image.tar
+    expire_in: 2 hours
+
+# ------------------------------------------------------------------------------
+# Stage 7: Container Image Vulnerability Scanning (Trivy Image)
+# ------------------------------------------------------------------------------
+trivy_image_scan:
+  stage: image_scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  dependencies:
+    - docker_build
+  script:
+    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL
+
+# ------------------------------------------------------------------------------
+# Stage 8: Local Kubernetes Deployment Verification
+# ------------------------------------------------------------------------------
+k8s_deploy_check:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  script:
+    - kubectl apply --dry-run=client -f k8s/
+  only:
+    - main
+
+# ------------------------------------------------------------------------------
+# Stage 9: Dynamic Application Security Testing (OWASP ZAP)
+# ------------------------------------------------------------------------------
+dast_scan:
+  stage: dast
+  image: python:3.11-alpine
+  before_script:
+    - pip install -r requirements.txt
+  script:
+    - python run.py &
+    - sleep 5
+    - python dast/run_dast.py --target http://localhost:5000

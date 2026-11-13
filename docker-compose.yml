@@ -1,0 +1,77 @@
+version: '3.8'
+
+services:
+  helpdesk-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: secops-helpdesk:1.0.0
+    container_name: helpdesk-web
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_DEBUG=False
+      - HOST=0.0.0.0
+      - PORT=5000
+      - APP_NAME=SecDesk - TEK-UP HelpDesk
+      - SECURITY_PATCH_ENABLED=${SECURITY_PATCH_ENABLED:-false}
+      - SECRET_KEY=${SECRET_KEY:-fictional-helpdesk-session-secret-key-99881122}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-fictional_token_secops_live_test_7f8a9b0c1d2e}
+      - DATABASE_PATH=/app/instance/helpdesk.db
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-secops_admin}:${POSTGRES_PASSWORD:-fictional_pg_pass_2026}@helpdesk-db:5432/${POSTGRES_DB:-helpdesk}
+    depends_on:
+      helpdesk-db:
+        condition: service_healthy
+    volumes:
+      - helpdesk-data:/app/instance
+      - helpdesk-tmp:/tmp
+    # Runtime Security Hardening (Section 4.1 & 4.5 compliance)
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - helpdesk-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/v1/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  helpdesk-db:
+    image: postgres:16-alpine
+    container_name: helpdesk-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-helpdesk}
+      - POSTGRES_USER=${POSTGRES_USER:-secops_admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-fictional_pg_pass_2026}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - helpdesk-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-secops_admin} -d ${POSTGRES_DB:-helpdesk}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  helpdesk-network:
+    name: helpdesk-internal-net
+    driver: bridge
+
+volumes:
+  helpdesk-data:
+    name: helpdesk-sqlite-data
+  helpdesk-tmp:
+    name: helpdesk-ephemeral-tmp
+  postgres-data:
+    name: helpdesk-postgres-data

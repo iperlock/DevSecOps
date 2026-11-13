@@ -1,0 +1,35 @@
+groups:
+  - name: helpdesk_security_alerts
+    rules:
+      # Alert 1: Offensive Attack Attempt Detected (SQLi, XSS, Reconnaissance)
+      - alert: SecurityAttackBurstDetected
+        expr: rate(helpdesk_security_attacks_total[1m]) > 0
+        for: 10s
+        labels:
+          severity: critical
+          category: intrusion_detection
+        annotations:
+          summary: "Active security attack probe detected against SecDesk API"
+          description: "Attack type '{{ $labels.attack_type }}' observed on endpoint '{{ $labels.endpoint }}'."
+
+      # Alert 2: High HTTP 4xx Client Error Rate (Potential Brute Force / IDOR Fuzzing)
+      - alert: HighHttp4xxClientErrorRate
+        expr: (sum(rate(helpdesk_http_requests_total{status_code=~"4.."}[2m])) / sum(rate(helpdesk_http_requests_total[2m]))) * 100 > 15
+        for: 30s
+        labels:
+          severity: warning
+          category: access_control
+        annotations:
+          summary: "Unusual surge of 4xx responses (Possible unauthorized enumeration)"
+          description: "Over 15% of inbound requests returned HTTP 4xx status over the last 2 minutes."
+
+      # Alert 3: Service Availability Degradation (HTTP 500 Server Errors)
+      - alert: HighHttp5xxServerErrorRate
+        expr: (sum(rate(helpdesk_http_requests_total{status_code=~"5.."}[2m])) / sum(rate(helpdesk_http_requests_total[2m]))) * 100 > 5
+        for: 20s
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Backend server error rate exceeded 5%"
+          description: "Database exceptions or unhandled runtime faults observed."

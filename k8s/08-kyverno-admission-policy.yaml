@@ -1,0 +1,91 @@
+# ==============================================================================
+# Kyverno Admission Control Security Policies (Bonus Section 4.5 & 4.8)
+# Enforces Pod Security Standards - Restricted Profile at Admission Time
+# ==============================================================================
+
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: enforce-pod-hardening-standards
+  annotations:
+    policies.kyverno.io/title: Enforce Pod Hardening & Restricted Security Standards
+    policies.kyverno.io/category: DevSecOps Hardening
+    policies.kyverno.io/severity: High
+    policies.kyverno.io/description: >-
+      Ensures that all deployed pods in namespace helpdesk-prod run as non-root,
+      disallow privilege escalation, drop all Linux capabilities, and mount a read-only root filesystem.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    # Rule 1: Disallow Root User Execution
+    - name: require-non-root-user
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - helpdesk-prod
+      validate:
+        message: "Running as root is forbidden. Set securityContext.runAsNonRoot=true."
+        pattern:
+          spec:
+            =(securityContext):
+              runAsNonRoot: true
+            containers:
+              - =(securityContext):
+                  runAsNonRoot: true
+
+    # Rule 2: Disallow Privilege Escalation
+    - name: disallow-privilege-escalation
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - helpdesk-prod
+      validate:
+        message: "Privilege escalation is forbidden. Set securityContext.allowPrivilegeEscalation=false."
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  allowPrivilegeEscalation: false
+
+    # Rule 3: Require Read-Only Root Filesystem
+    - name: require-readonly-root-filesystem
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - helpdesk-prod
+      validate:
+        message: "Root filesystem must be read-only. Mount /tmp as emptyDir if write access is needed."
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  readOnlyRootFilesystem: true
+
+    # Rule 4: Drop All Linux Capabilities
+    - name: drop-all-capabilities
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - helpdesk-prod
+      validate:
+        message: "All Linux capabilities must be dropped. Specify capabilities.drop: ['ALL']."
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  capabilities:
+                    drop:
+                      - ALL

@@ -2,6 +2,7 @@ from flask import Flask
 from app.config import Config
 from app.database import close_db, init_db
 from app.seed_data import seed_database
+from app.metrics import init_metrics
 import os
 
 def create_app(config_class=Config):
@@ -9,8 +10,18 @@ def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
 
+    # Initialize Prometheus metrics & telemetry hooks
+    init_metrics(app)
+
     # Register database teardown
     app.teardown_appcontext(close_db)
+
+    # Context processor for templates
+    @app.context_processor
+    def inject_security_state():
+        return {
+            'security_patched': app.config.get('SECURITY_PATCH_ENABLED', False)
+        }
 
     # Register Blueprints
     from app.routes.auth import auth_bp

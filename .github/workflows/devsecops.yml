@@ -1,0 +1,165 @@
+name: SecDesk DevSecOps Automated Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # ============================================================================
+  # Stage 1: Build & Functional Verification
+  # ============================================================================
+  build-and-test:
+    name: "Stage 1: Build & Unit Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python Runtime 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Application & Test Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Execute Automated Test Suite (pytest)
+        run: |
+          python -m pytest -v --junitxml=test-results.xml
+
+  # ============================================================================
+  # Stage 2: Secret Scanning (Gitleaks) - Zero Tolerance Gate
+  # ============================================================================
+  secret-scan:
+    name: "Stage 2: Secret Scanning (Gitleaks)"
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code (Full History)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks Secret Detection
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # ============================================================================
+  # Stage 3: Static Application Security Testing (Semgrep SAST)
+  # ============================================================================
+  sast-analysis:
+    name: "Stage 3: SAST Analysis (Semgrep)"
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Execute Semgrep OWASP Top 10 Security Scan
+        run: |
+          semgrep scan --config .semgrep.yml --config p/owasp-top-ten --error --exclude=tests/
+
+  # ============================================================================
+  # Stage 4: Dependency Vulnerability Scanning (Trivy FS / SCA)
+  # ============================================================================
+  dependency-scan:
+    name: "Stage 4: Dependency SCA (Trivy)"
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy Filesystem Dependency Scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          config: 'trivy.yaml'
+          exit-code: '1'
+          severity: 'HIGH,CRITICAL'
+
+  # ============================================================================
+  # Stage 5: Container Build & Image Scanning (Trivy Image)
+  # ============================================================================
+  container-security:
+    name: "Stage 5: Container Image Scan (Trivy)"
+    needs: [secret-scan, sast-analysis, dependency-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Hardened Container Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          tags: secops-helpdesk:${{ github.sha }}
+          load: true
+
+      - name: Run Trivy Container Image Scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: secops-helpdesk:${{ github.sha }}
+          exit-code: '1'
+          severity: 'HIGH,CRITICAL'
+
+  # ============================================================================
+  # Stage 6: Kubernetes Manifest Hardening & Linting
+  # ============================================================================
+  kubernetes-audit:
+    name: "Stage 6: Kubernetes Manifest Audit"
+    needs: container-security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Validate Kubernetes Manifests
+        run: |
+          python scripts/validate_k8s_manifests.py
+
+  # ============================================================================
+  # Stage 7: DAST & Runtime Verification
+  # ============================================================================
+  dast-testing:
+    name: "Stage 7: Dynamic Security Testing (DAST)"
+    needs: container-security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Start Application in Background
+        run: |
+          python run.py &
+          sleep 4
+
+      - name: Run Automated DAST Test Suite
+        run: |
+          python dast/run_dast.py --target http://localhost:5000

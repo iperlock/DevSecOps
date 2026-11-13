@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: helpdesk-config
+  namespace: helpdesk-prod
+  labels:
+    app.kubernetes.io/name: helpdesk
+    app.kubernetes.io/component: configuration
+data:
+  APP_NAME: "SecDesk - TEK-UP HelpDesk (Production K8s)"
+  FLASK_DEBUG: "False"
+  HOST: "0.0.0.0"
+  PORT: "5000"
+  SECURITY_PATCH_ENABLED: "false"
+  DATABASE_PATH: "/app/instance/helpdesk.db"

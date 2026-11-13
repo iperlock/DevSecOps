@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - "alert_rules.yml"
+
+scrape_configs:
+  - job_name: "helpdesk-backend"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["helpdesk-web:5000", "localhost:5000"]
+        labels:
+          app: "helpdesk"
+          env: "production"
+          namespace: "helpdesk-prod"
