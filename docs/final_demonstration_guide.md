@@ -1,5 +1,5 @@
 # SecDesk Mandatory Final Demonstration Guide (8 to 10 Minutes)
-**Course:** ING-5-SSIR DevSecOps | **Institution:** TEK-UP University  
+**Class:** ING-5-J-SSIRE-A &bull; **Authors:** Chams Bach Chaouch &bull; Oussema Bach Chaouch &bull; **Institution:** TEK-UP UNIVERSITY  
 **Project:** Secure Containerized HelpDesk Lifecycle  
 **Compliance Reference:** Section 8 (Mandatory 8-Step Demonstration) & Section 10 (Acceptance Criteria)
 

@@ -1,5 +1,5 @@
 # SecDesk - Enterprise DevSecOps HelpDesk Platform
-**Course:** ING-5-SSIR DevSecOps &bull; **Institution:** TEK-UP University &bull; **Academic Year:** 2025/2026  
+**Class:** ING-5-J-SSIRE-A &bull; **Authors:** Chams Bach Chaouch &bull; Oussema Bach Chaouch &bull; **Institution:** TEK-UP UNIVERSITY &bull; **Academic Year:** 2025/2026  
 **Repository:** [https://github.com/iperlock/DevSecOps](https://github.com/iperlock/DevSecOps)  
 **Deliverable Status:** ALL MILESTONES (1 THROUGH FINAL) COMPLETED & VERIFIED
 

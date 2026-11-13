@@ -49,3 +49,7 @@ htmlcov/
 .idea/
 *.swp
 *~
+
+# PDF generation scripts
+build_*.py
+generate_*.py

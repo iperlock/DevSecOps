@@ -1,18 +1,17 @@
 # SecDesk DevSecOps Project Presentation Deck (Slides Outline)
-**Institution:** TEK-UP University — ING-5-SSIR  
+**Institution:** TEK-UP UNIVERSITY  
+**Class:** ING-5-J-SSIRE-A  
+**Student Engineers:** Chams Bach Chaouch & Oussema Bach Chaouch  
 **Module:** DevSecOps (Project Milestone Final)  
-**Team:** SecDesk-SSIR  
 
 ---
 
-## Slide 1: Title & Team Introduction
+## Slide 1: Title & Engineering Introduction
 * **Title:** SecDesk: End-to-End DevSecOps Lifecycle of a Secure Containerized Ticketing Platform
-* **Academic Program:** ING-5-SSIR Cybersecurity Engineering, TEK-UP University
-* **Team Members:**
-  * Member 1: Lead DevSecOps Architect & Threat Modeling
-  * Member 2: CI/CD Pipeline Automation & Security Gates
-  * Member 3: Container Hardening & Kubernetes Orchestration
-  * Member 4: DAST, Runtime Telemetry & Incident Response
+* **Academic Institution:** TEK-UP UNIVERSITY (ING-5-J-SSIRE-A)
+* **Student Engineers:**
+  * Chams Bach Chaouch
+  * Oussema Bach Chaouch
 * **Objective:** Design, exploit, harden, deploy, and observe a containerized application under strict DevSecOps governance.
 
 ---
