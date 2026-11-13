@@ -114,7 +114,7 @@ def build_pdf():
     # =========================================================================
     # PAGE 1: TITLE, EXECUTIVE SUMMARY & PROJECT SCOPE
     # =========================================================================
-    story.append(Paragraph("TEK-UP UNIVERSITY &bull; SPECIALTY: CLOUD &amp; CYBERSECURITY", subtitle_style))
+    story.append(Paragraph("TEK-UP UNIVERSITY &bull; ING-5-J-SSIRE-A", subtitle_style))
     story.append(Paragraph("SecDesk: DevSecOps Security Architecture &amp; Audit Report", title_style))
     story.append(Paragraph("Secure Containerization, Threat Modeling, Automated Security Gates, and Runtime Observability", ParagraphStyle('SubSub', parent=body_style, fontName='Helvetica-Oblique', fontSize=9.5, leading=13, textColor=MUTED_TEXT)))
     story.append(Spacer(1, 4))
