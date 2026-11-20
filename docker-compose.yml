@@ -1,32 +1,35 @@
-version: '3.8'
-
+# ==============================================================================
+# SecDesk - Docker Compose stack (app + PostgreSQL, optional monitoring)
+#
+#   python scripts/generate_env.py          # once: writes .env with random secrets
+#   docker compose up --build -d            # app on http://localhost:5000
+#   docker compose --profile monitoring up -d   # + Prometheus :9090, Grafana :3000
+#
+# Secrets come ONLY from the git-ignored .env file (no defaults in this file):
+# compose refuses to start if one is missing.
+# ==============================================================================
 services:
   helpdesk-web:
     build:
       context: .
       dockerfile: Dockerfile
-    image: secops-helpdesk:1.0.0
+    image: secops-helpdesk:1.1.0
     container_name: helpdesk-web
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     environment:
-      - FLASK_DEBUG=False
-      - HOST=0.0.0.0
-      - PORT=5000
-      - APP_NAME=SecDesk - TEK-UP HelpDesk
-      - SECURITY_PATCH_ENABLED=${SECURITY_PATCH_ENABLED:-false}
-      - SECRET_KEY=${SECRET_KEY:-fictional-helpdesk-session-secret-key-99881122}
-      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-fictional_token_secops_live_test_7f8a9b0c1d2e}
-      - DATABASE_PATH=/app/instance/helpdesk.db
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-secops_admin}:${POSTGRES_PASSWORD:-fictional_pg_pass_2026}@helpdesk-db:5432/${POSTGRES_DB:-helpdesk}
+      FLASK_DEBUG: "false"
+      APP_NAME: "SecDesk - TEK-UP HelpDesk"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY missing - run python scripts/generate_env.py}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      DATABASE_URL: postgresql://${POSTGRES_USER:?missing}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing - run python scripts/generate_env.py}@helpdesk-db:5432/${POSTGRES_DB:?missing}
     depends_on:
       helpdesk-db:
         condition: service_healthy
-    volumes:
-      - helpdesk-data:/app/instance
-      - helpdesk-tmp:/tmp
-    # Runtime Security Hardening (Section 4.1 & 4.5 compliance)
+    tmpfs:
+      - /tmp
+    # Runtime hardening (Section 4.1)
     user: "10001:10001"
     read_only: true
     cap_drop:
@@ -34,44 +37,74 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - helpdesk-network
+      - frontend
+      - backend
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/api/v1/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:5000/api/v1/health"]
       interval: 20s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
 
   helpdesk-db:
     image: postgres:16-alpine
     container_name: helpdesk-db
     restart: unless-stopped
     environment:
-      - POSTGRES_DB=${POSTGRES_DB:-helpdesk}
-      - POSTGRES_USER=${POSTGRES_USER:-secops_admin}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-fictional_pg_pass_2026}
+      POSTGRES_DB: ${POSTGRES_DB:?missing}
+      POSTGRES_USER: ${POSTGRES_USER:?missing}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     security_opt:
       - no-new-privileges:true
+    # Database is NOT published on the host and only sits on the internal network
     networks:
-      - helpdesk-network
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-secops_admin} -d ${POSTGRES_DB:-helpdesk}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoring"]
+    container_name: helpdesk-prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - frontend
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["monitoring"]
+    container_name: helpdesk-grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana_dashboard.json:/var/lib/grafana/dashboards/secdesk.json:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - frontend
+
 networks:
-  helpdesk-network:
-    name: helpdesk-internal-net
-    driver: bridge
+  frontend:
+    name: helpdesk-frontend-net
+  backend:
+    name: helpdesk-backend-net
+    internal: true   # no route to the outside world for the database tier
 
 volumes:
-  helpdesk-data:
-    name: helpdesk-sqlite-data
-  helpdesk-tmp:
-    name: helpdesk-ephemeral-tmp
   postgres-data:
     name: helpdesk-postgres-data

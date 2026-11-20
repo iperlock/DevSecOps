@@ -1,0 +1,18 @@
+# Trivy misconfiguration scan (Dockerfile + k8s), HIGH/CRITICAL - BEFORE: v1.0-vulnerable
+Report Summary
+│ Dockerfile                           │ dockerfile │         0         │
+│ k8s/00-namespace.yaml                │ kubernetes │         0         │
+│ k8s/01-secret.yaml                   │ kubernetes │         0         │
+│ k8s/02-configmap.yaml                │ kubernetes │         0         │
+│ k8s/03-postgres-pvc.yaml             │ kubernetes │         0         │
+│ k8s/04-postgres-deployment.yaml      │ kubernetes │         1         │
+│ k8s/05-app-deployment.yaml           │ kubernetes │         0         │
+│ k8s/06-app-service.yaml              │ kubernetes │         0         │
+│ k8s/07-network-policy.yaml           │ kubernetes │         0         │
+│ k8s/08-kyverno-admission-policy.yaml │ kubernetes │         0         │
+Legend:
+Tests: 25 (SUCCESSES: 24, FAILURES: 1)
+Failures: 1 (HIGH: 1, CRITICAL: 0)
+KSV-0014 (HIGH): Container 'postgres' of Deployment 'helpdesk-db' should set 'securityContext.readOnlyRootFilesystem' to true
+An immutable root file system prevents applications from writing to their local disk. This can limit intrusions, as attackers will not be able to tamper with the file system or write foreign executables to disk.
+See https://avd.aquasec.com/misconfig/ksv-0014

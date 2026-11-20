@@ -1,0 +1,13 @@
+# Runtime detection: attack probes visible in Prometheus metrics (main)
+helpdesk_security_attacks_total{attack_type="SQL_INJECTION_ATTEMPT",endpoint="/api/v1/tickets/search"} 2.0
+helpdesk_security_attacks_total{attack_type="STORED_XSS_PAYLOAD",endpoint="/tickets/1/comment"} 1.0
+helpdesk_security_attacks_total{attack_type="BROKEN_ACCESS_CONTROL_ATTEMPT",endpoint="/api/v1/tickets/1"} 1.0
+helpdesk_security_attacks_total{attack_type="RECONNAISSANCE_DEBUG_PROBE",endpoint="/api/v1/system/debug"} 1.0
+helpdesk_auth_failures_total 0.0
+
+# Structured JSON security events written to stdout (container logs / Loki)
+{"timestamp": "2026-11-20T03:59:07Z", "event": "SECURITY_ATTACK_DETECTED", "attack_type": "SQL_INJECTION_ATTEMPT", "endpoint": "/api/v1/tickets/search", "method": "GET", "client_ip": "127.0.0.1", "user_agent": "python-requests/2.34.2", "details": {"raw_query": "q=%27%20UNION%20SELECT%20id%2C%20username%2C%20email%2C%20role%2C%20department%2C%20password_hash%20FROM%20users--"}}
+{"timestamp": "2026-11-20T03:59:08Z", "event": "SECURITY_ATTACK_DETECTED", "attack_type": "STORED_XSS_PAYLOAD", "endpoint": "/tickets/1/comment", "method": "POST", "client_ip": "127.0.0.1", "user_agent": "python-requests/2.34.2", "details": {"field": "comment", "sample": "<script>alert('DYNAMIC_DAST_XSS_PAYLOAD_99');</script>"}}
+{"timestamp": "2026-11-20T03:59:08Z", "event": "SECURITY_ATTACK_DETECTED", "attack_type": "BROKEN_ACCESS_CONTROL_ATTEMPT", "endpoint": "/api/v1/tickets/1", "method": "GET", "client_ip": "127.0.0.1", "user_agent": "python-requests/2.34.2", "details": {"resource": "ticket", "ticket_id": 1}}
+{"timestamp": "2026-11-20T03:59:08Z", "event": "SECURITY_ATTACK_DETECTED", "attack_type": "RECONNAISSANCE_DEBUG_PROBE", "endpoint": "/api/v1/system/debug", "method": "GET", "client_ip": "127.0.0.1", "user_agent": "python-requests/2.34.2", "details": {"path": "/api/v1/system/debug"}}
+{"timestamp": "2026-11-20T03:59:08Z", "event": "SECURITY_ATTACK_DETECTED", "attack_type": "SQL_INJECTION_ATTEMPT", "endpoint": "/api/v1/tickets/search", "method": "GET", "client_ip": "127.0.0.1", "user_agent": "curl/7.81.0", "details": {"raw_query": "q=%27%20UNION%20SELECT%201--"}}

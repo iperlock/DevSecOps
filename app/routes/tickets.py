@@ -1,6 +1,32 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g, abort
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, abort
 from app.database import get_db
-from app.routes.auth import login_required, admin_required
+from app.metrics import record_security_event
+from app.routes.auth import login_required, admin_required, audit
+
+CATEGORIES = {"Access & VPN", "Security Incident", "Hardware", "Cloud Infrastructure",
+              "Software & Tooling", "General Support"}
+PRIORITIES = {"Low", "Medium", "High", "Critical"}
+STATUSES = ["Open", "In Progress", "Resolved", "Closed"]
+MAX_TITLE, MAX_BODY = 200, 5000
+
+
+def _load_ticket_or_403(ticket_id):
+    """Object-level authorisation (VULN-03 fix): owner or admin only."""
+    ticket = get_db().execute("""
+        SELECT t.*, u.username as author_name, u.email as author_email, u.department,
+               a.username as assignee_name
+        FROM tickets t
+        JOIN users u ON t.author_id = u.id
+        LEFT JOIN users a ON t.assigned_to = a.id
+        WHERE t.id = ?;
+    """, (ticket_id,)).fetchone()
+    if not ticket:
+        abort(404)
+    if ticket["author_id"] != session["user_id"] and session.get("role") != "admin":
+        record_security_event("BROKEN_ACCESS_CONTROL_ATTEMPT", {"resource": "ticket", "ticket_id": ticket_id})
+        audit("ACCESS_DENIED", f"Ticket #{ticket_id} requested by non-owner")
+        abort(403)
+    return ticket
 
 tickets_bp = Blueprint('tickets', __name__)
 
@@ -45,12 +71,18 @@ def dashboard():
     query += " ORDER BY t.created_at DESC;"
     tickets = db.execute(query, params).fetchall()
 
-    # Metric counts
+    # Metric counts, scoped like the list (users only see their own numbers)
+    if session.get('role') == 'admin':
+        rows = db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status;").fetchall()
+    else:
+        rows = db.execute("SELECT status, COUNT(*) FROM tickets WHERE author_id = ? GROUP BY status;",
+                          (session['user_id'],)).fetchall()
+    by_status = {row[0]: row[1] for row in rows}
     counts = {
-        'total': db.execute("SELECT COUNT(*) FROM tickets;").fetchone()[0],
-        'open': db.execute("SELECT COUNT(*) FROM tickets WHERE status = 'Open';").fetchone()[0],
-        'in_progress': db.execute("SELECT COUNT(*) FROM tickets WHERE status = 'In Progress';").fetchone()[0],
-        'resolved': db.execute("SELECT COUNT(*) FROM tickets WHERE status IN ('Resolved', 'Closed');").fetchone()[0]
+        'total': sum(by_status.values()),
+        'open': by_status.get('Open', 0),
+        'in_progress': by_status.get('In Progress', 0),
+        'resolved': by_status.get('Resolved', 0) + by_status.get('Closed', 0),
     }
 
     return render_template(
@@ -73,6 +105,13 @@ def create_ticket():
         if not title or not description:
             flash("Title and description are required.", "danger")
             return render_template('create_ticket.html')
+        if len(title) > MAX_TITLE or len(description) > MAX_BODY:
+            flash("Title or description is too long.", "danger")
+            return render_template('create_ticket.html')
+        if category not in CATEGORIES:
+            category = 'General Support'
+        if priority not in PRIORITIES:
+            priority = 'Medium'
 
         db = get_db()
         cursor = db.execute("""
@@ -81,6 +120,7 @@ def create_ticket():
         """, (title, category, priority, description, session['user_id']))
         ticket_id = cursor.lastrowid
         db.commit()
+        audit("TICKET_CREATED", f"Ticket #{ticket_id} created")
 
         flash(f"Ticket #{ticket_id} created successfully.", "success")
         return redirect(url_for('tickets.ticket_detail', ticket_id=ticket_id))
@@ -90,21 +130,10 @@ def create_ticket():
 @tickets_bp.route('/tickets/<int:ticket_id>')
 @login_required
 def ticket_detail(ticket_id):
+    ticket = _load_ticket_or_403(ticket_id)
     db = get_db()
-    ticket = db.execute("""
-        SELECT t.*, u.username as author_name, u.email as author_email, u.department,
-               a.username as assignee_name
-        FROM tickets t
-        JOIN users u ON t.author_id = u.id
-        LEFT JOIN users a ON t.assigned_to = a.id
-        WHERE t.id = ?;
-    """, (ticket_id,)).fetchone()
 
-    if not ticket:
-        flash("Ticket not found.", "warning")
-        return redirect(url_for('tickets.dashboard'))
-
-    # Fetch comments (Includes deliberate stored script content rendered with | safe)
+    # Comments are rendered escaped by the template (VULN-02 fix)
     comments = db.execute("""
         SELECT c.*, u.username as author_name, u.role as author_role
         FROM comments c
@@ -118,13 +147,17 @@ def ticket_detail(ticket_id):
 @tickets_bp.route('/tickets/<int:ticket_id>/comment', methods=['POST'])
 @login_required
 def add_comment(ticket_id):
+    _load_ticket_or_403(ticket_id)  # cannot comment on someone else's ticket
     comment_text = request.form.get('comment', '').strip()
+    if len(comment_text) > MAX_BODY:
+        flash("Comment is too long.", "warning")
+        return redirect(url_for('tickets.ticket_detail', ticket_id=ticket_id))
     if not comment_text:
         flash("Comment cannot be empty.", "warning")
         return redirect(url_for('tickets.ticket_detail', ticket_id=ticket_id))
 
     db = get_db()
-    # Deliberate Stored XSS vulnerability: comment saved raw and later rendered with safe filter
+    # Stored as plain text; output encoding happens at render time (VULN-02 fix)
     db.execute("""
         INSERT INTO comments (ticket_id, author_id, comment)
         VALUES (?, ?, ?);
@@ -138,10 +171,11 @@ def add_comment(ticket_id):
 @admin_required
 def update_status(ticket_id):
     new_status = request.form.get('status')
-    if new_status in ['Open', 'In Progress', 'Resolved', 'Closed']:
+    if new_status in STATUSES:
         db = get_db()
         db.execute("UPDATE tickets SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;", (new_status, ticket_id))
         db.commit()
+        audit("TICKET_STATUS_CHANGED", f"Ticket #{ticket_id} -> {new_status}")
         flash(f"Ticket #{ticket_id} status updated to {new_status}.", "success")
     return redirect(url_for('tickets.ticket_detail', ticket_id=ticket_id))
 

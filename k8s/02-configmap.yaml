@@ -7,9 +7,6 @@ metadata:
     app.kubernetes.io/name: helpdesk
     app.kubernetes.io/component: configuration
 data:
-  APP_NAME: "SecDesk - TEK-UP HelpDesk (Production K8s)"
-  FLASK_DEBUG: "False"
-  HOST: "0.0.0.0"
+  APP_NAME: "SecDesk - TEK-UP HelpDesk (Kubernetes)"
+  FLASK_DEBUG: "false"
   PORT: "5000"
-  SECURITY_PATCH_ENABLED: "false"
-  DATABASE_PATH: "/app/instance/helpdesk.db"

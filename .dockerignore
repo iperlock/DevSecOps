@@ -1,59 +1,16 @@
-# Git version control files
+# Allowlist build context: everything is excluded, then only what the image
+# needs is re-included. Secrets (.env), the .git directory, databases, tests
+# and docs can therefore never reach the image (Section 4.1).
+*
+!app/
+!run.py
+!requirements.txt
+
+# Never ship these, even if they appear inside app/
 .git
-.gitignore
-.gitattributes
-
-# Python build artifacts
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments
 .env
-.venv
-env/
-venv/
-ENV/
-
-# Local databases and runtime state
-*.db
-*.sqlite
-*.sqlite3
-instance/
-helpdesk.db
-
-# Test and coverage artifacts
-.pytest_cache/
-.coverage
-htmlcov/
-tests/
-
-# Documentation and presentations (Keep images minimal)
-docs/
-*.md
-*.pdf
-*.png
-*.txt
-
-# IDE and Editor configurations
-.vscode/
-.idea/
-*.swp
-*~
+**/.env
+**/__pycache__
+**/*.pyc
+**/*.db
+**/*.sqlite*

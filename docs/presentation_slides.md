@@ -1,4 +1,6 @@
 # SecDesk DevSecOps Project Presentation Deck (Slides Outline)
+
+> The presentation itself is the Claude Slides deck "SecDesk – DevSecOps Final Presentation" (15 slides, speaker notes included). This file is the text outline.
 **Institution:** TEK-UP UNIVERSITY  
 **Class:** ING-5-J-SSIRE-A  
 **Student Engineers:** Chams Bach Chaouch & Oussema Bach Chaouch  
@@ -49,7 +51,7 @@
 * **Automated Security Gates:**
   1. *Unit & Functional Tests:* `pytest` validates core workflows.
   2. *Secret Scanning:* `Gitleaks` enforces zero-tolerance blocking on exposed tokens.
-  3. *SAST:* `Semgrep` blocks on CRITICAL/HIGH OWASP Top 10 patterns.
+  3. *SAST:* `Semgrep` (custom rules + OWASP Top 10) blocks on any ERROR-severity finding.
   4. *SCA:* `Trivy FS` blocks on HIGH/CRITICAL dependency CVEs.
   5. *Image Scanning:* `Trivy Image` audits container base image.
 * **Policy Rationale:** Hard blocking on actionable, severe risks while suppressing false positives.
@@ -57,10 +59,10 @@
 ---
 
 ## Slide 6: Container Hardening & Multi-Stage Architecture
-* **Minimal Base:** `python:3.11-alpine` (drastically reduces attack surface vs standard Debian).
+* **Minimal Base:** `python:3.12-alpine` (pip removed from the runtime) (drastically reduces attack surface vs standard Debian).
 * **Multi-Stage Build:** Compilation tools (`gcc`, `musl-dev`) purged from runtime container.
 * **Non-Root Execution:** Dedicated system user `appuser:secops` (`UID 10001`, `GID 10001`).
-* **Filesystem Immutability:** `read_only: true` with writable ephemeral `/tmp` and `/app/instance`.
+* **Filesystem Immutability:** `read_only: true`; only `/tmp` is writable (tmpfs / memory emptyDir).
 * **Clean Artifacts:** `.dockerignore` excludes `.git`, `.env`, and test artifacts.
 
 ---
@@ -88,12 +90,12 @@
 ---
 
 ## Slide 9: Observability & The 5-Phase Incident Response Plan
-* **Telemetry Stack:** Prometheus (`/metrics`), Grafana, Loki structured log ingestion.
+* **Telemetry Stack:** Prometheus (`/metrics`) + alert rules, provisioned Grafana dashboard, structured JSON logs on stdout.
 * **Simulated Intrusion Telemetry:** Live SQLi probes increment `helpdesk_security_attacks_total`.
 * **Incident Response Runbook:**
   * *1. Detect:* Prometheus metric alert triggers.
   * *2. Contain:* NetworkPolicy cuts compromised ingress; sessions terminated.
-  * *3. Eradicate:* Secret rotation (Revoke -> Replace -> Clean); patch container rolled out.
+  * *3. Eradicate:* fix through the blocking pipeline, new image rolled out, secrets rotated (`deploy_k8s --rotate`).
   * *4. Restore:* Cluster health probes verified; traffic resumed.
   * *5. Learn:* Post-mortem analysis and SAST regression rules committed.
 

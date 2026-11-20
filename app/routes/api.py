@@ -1,76 +1,82 @@
 from flask import Blueprint, request, jsonify, current_app, session
+
 from app.database import get_db
-import platform
-import os
-import sys
+from app.metrics import record_security_event
 
-api_bp = Blueprint('api', __name__, url_prefix='/api/v1')
+api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
-@api_bp.route('/health')
+MAX_QUERY_LENGTH = 100
+
+
+def _api_login_required():
+    """Return an error response tuple if the caller has no session, else None."""
+    if not session.get("user_id"):
+        return jsonify({"error": "Authentication required"}), 401
+    return None
+
+
+@api_bp.route("/live")
+def liveness():
+    """Liveness probe: the process is up (does not depend on the database)."""
+    return jsonify({"status": "ALIVE"}), 200
+
+
+@api_bp.route("/health")
 def health_check():
-    """Kubernetes liveness and readiness probe endpoint."""
-    return jsonify({
-        "status": "UP",
-        "service": "helpdesk-backend-api",
-        "version": "1.0.0",
-        "environment": "production" if not current_app.config.get('DEBUG') else "development",
-        "remediation_active": current_app.config.get('SECURITY_PATCH_ENABLED', False)
-    }), 200
+    """Liveness/readiness probe. Reports DB reachability, nothing sensitive."""
+    try:
+        get_db().execute("SELECT 1;").fetchone()
+        return jsonify({"status": "UP", "service": "helpdesk-backend-api", "database": "UP"}), 200
+    except Exception:  # noqa: BLE001 - never leak driver errors
+        current_app.logger.warning("health check: database unreachable")
+        return jsonify({"status": "DEGRADED", "service": "helpdesk-backend-api", "database": "DOWN"}), 503
+
 
 # ============================================================================
-# VULN-01: SQL INJECTION (OWASP Top 10 - A03:2021 Injection)
-# Cause: Unsanitized raw user input directly concatenated into SQL query string
-# Impact: Complete database extraction, authentication bypass, data exfiltration
+# VULN-01 REMEDIATED - SQL Injection (OWASP A03:2021)
+# Fix: parameterised query (user input never concatenated into SQL), input
+# length limit, generic error messages, results scoped to the caller.
 # ============================================================================
-@api_bp.route('/tickets/search', methods=['GET'])
+@api_bp.route("/tickets/search", methods=["GET"])
 def search_tickets():
-    query = request.args.get('q', '').strip()
+    denied = _api_login_required()
+    if denied:
+        return denied
+
+    query = request.args.get("q", "").strip()
     if not query:
         return jsonify({"error": "Query parameter 'q' is required"}), 400
+    if len(query) > MAX_QUERY_LENGTH:
+        return jsonify({"error": f"Query too long (max {MAX_QUERY_LENGTH} characters)"}), 400
 
-    db = get_db()
-    is_patched = current_app.config.get('SECURITY_PATCH_ENABLED', False)
+    like = f"%{query}%"
+    sql = ("SELECT id, title, category, priority, status FROM tickets "
+           "WHERE (title LIKE ? OR description LIKE ?)")
+    params = [like, like]
+    if session.get("role") != "admin":
+        sql += " AND author_id = ?"
+        params.append(session["user_id"])
+    sql += " ORDER BY id ASC;"
 
-    if is_patched:
-        # SECURE REMEDIATION: Parameterized queries prevent SQL syntax manipulation
-        cursor = db.execute(
-            "SELECT id, title, category, priority, status, description FROM tickets WHERE title LIKE ? OR description LIKE ?;",
-            (f"%{query}%", f"%{query}%")
-        )
-        results = [dict(row) for row in cursor.fetchall()]
-        return jsonify({
-            "query": query,
-            "count": len(results),
-            "results": results,
-            "security": "parameterized_safe"
-        }), 200
-    else:
-        # VULNERABLE CODE: Direct string concatenation instead of parameterized placeholders (?)
-        try:
-            raw_sql = f"SELECT id, title, category, priority, status, description FROM tickets WHERE title LIKE '%{query}%' OR description LIKE '%{query}%';"
-            cursor = db.execute(raw_sql)
-            results = [dict(row) for row in cursor.fetchall()]
-            return jsonify({
-                "query": query,
-                "count": len(results),
-                "results": results
-            }), 200
-        except Exception as e:
-            # Verbose error returned (Aids SQLi exploration)
-            return jsonify({"error": str(e), "executed_query": raw_sql}), 500
+    results = [dict(row) for row in get_db().execute(sql, params).fetchall()]
+    return jsonify({"query": query, "count": len(results), "results": results}), 200
+
 
 # ============================================================================
-# VULN-03: BROKEN ACCESS CONTROL / IDOR (OWASP Top 10 - A01:2021 Broken Access Control)
-# Cause: Insecure Direct Object Reference; missing authorization check on resource owner
-# Impact: Unauthorized disclosure of other users' sensitive support tickets
+# VULN-03 REMEDIATED - Broken Access Control / IDOR (OWASP A01:2021)
+# Fix: authentication + object-level authorisation (owner or admin).
+# Denied attempts are logged and counted as a security event.
 # ============================================================================
-@api_bp.route('/tickets/<int:ticket_id>', methods=['GET'])
+@api_bp.route("/tickets/<int:ticket_id>", methods=["GET"])
 def api_get_ticket(ticket_id):
-    db = get_db()
-    is_patched = current_app.config.get('SECURITY_PATCH_ENABLED', False)
+    denied = _api_login_required()
+    if denied:
+        return denied
 
-    ticket = db.execute("""
-        SELECT t.*, u.username as author_name, u.email as author_email
+    ticket = get_db().execute("""
+        SELECT t.id, t.title, t.category, t.priority, t.status, t.description,
+               t.author_id, t.assigned_to, t.created_at, t.updated_at,
+               u.username AS author_name
         FROM tickets t
         JOIN users u ON t.author_id = u.id
         WHERE t.id = ?;
@@ -78,53 +84,40 @@ def api_get_ticket(ticket_id):
 
     if not ticket:
         return jsonify({"error": "Ticket not found"}), 404
-
-    if is_patched:
-        # SECURE REMEDIATION: Verify session authentication and ownership / role
-        user_id = session.get('user_id')
-        role = session.get('role')
-        if not user_id:
-            return jsonify({"error": "Authentication required to access this resource"}), 401
-        if ticket['author_id'] != user_id and role != 'admin':
-            return jsonify({"error": "Forbidden: You do not have permission to view this ticket"}), 403
+    if ticket["author_id"] != session["user_id"] and session.get("role") != "admin":
+        record_security_event("BROKEN_ACCESS_CONTROL_ATTEMPT",
+                              {"resource": "ticket", "ticket_id": ticket_id})
+        return jsonify({"error": "Forbidden"}), 403
 
     return jsonify({"ticket": dict(ticket)}), 200
 
-# ============================================================================
-# VULN-04: SECURITY MISCONFIGURATION / INFO DISCLOSURE (OWASP A05:2021)
-# Cause: Publicly accessible diagnostic endpoint leaking internal configs and keys
-# Impact: Information gathering vector for attackers (paths, environment, mock keys)
-# ============================================================================
-@api_bp.route('/system/debug', methods=['GET'])
-def system_debug():
-    is_patched = current_app.config.get('SECURITY_PATCH_ENABLED', False)
 
-    if is_patched:
-        # SECURE REMEDIATION: Require admin role and mask all sensitive configuration variables
-        if not session.get('user_id') or session.get('role') != 'admin':
-            return jsonify({"error": "Forbidden: Administrative access required"}), 403
-        return jsonify({
-            "app_name": current_app.config.get("APP_NAME"),
-            "status": "OPERATIONAL",
-            "environment": "hardened-production",
-            "debug_mode": False
-        }), 200
-
-    # VULNERABLE CODE: Sensitive configuration and internal environment exposed without authentication
-    debug_info = {
-        "app_name": current_app.config.get("APP_NAME"),
-        "debug_mode": current_app.config.get("DEBUG"),
-        "python_version": sys.version,
-        "platform": platform.platform(),
-        "database_path": current_app.config.get("DATABASE_PATH"),
-        "internal_api_key": current_app.config.get("INTERNAL_API_KEY"),
-        "secret_key_preview": current_app.config.get("SECRET_KEY")[:8] + "...",
-        "environment_variables": {k: v for k, v in os.environ.items() if "PATH" not in k and "TEMP" not in k}
-    }
-    return jsonify(debug_info), 200
-
-@api_bp.route('/tickets', methods=['GET'])
+@api_bp.route("/tickets", methods=["GET"])
 def api_list_tickets():
-    db = get_db()
-    tickets = db.execute("SELECT id, title, category, priority, status, created_at FROM tickets ORDER BY id ASC;").fetchall()
-    return jsonify({"tickets": [dict(t) for t in tickets]}), 200
+    denied = _api_login_required()
+    if denied:
+        return denied
+    sql = "SELECT id, title, category, priority, status, created_at FROM tickets"
+    params = []
+    if session.get("role") != "admin":
+        sql += " WHERE author_id = ?"
+        params.append(session["user_id"])
+    sql += " ORDER BY id ASC;"
+    rows = get_db().execute(sql, params).fetchall()
+    return jsonify({"tickets": [dict(t) for t in rows]}), 200
+
+
+# ============================================================================
+# VULN-04 REMEDIATED - Security Misconfiguration / Info Disclosure (OWASP A05)
+# Fix: admin-only, no keys / env vars / paths / versions in the response.
+# ============================================================================
+@api_bp.route("/system/debug", methods=["GET"])
+def system_debug():
+    if not session.get("user_id") or session.get("role") != "admin":
+        return jsonify({"error": "Forbidden: administrative access required"}), 403
+    return jsonify({
+        "app_name": current_app.config.get("APP_NAME"),
+        "status": "OPERATIONAL",
+        "debug_mode": bool(current_app.config.get("DEBUG")),
+        "database_backend": "postgresql" if current_app.config.get("DATABASE_URL") else "sqlite",
+    }), 200

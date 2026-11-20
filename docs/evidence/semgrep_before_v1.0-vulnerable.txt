@@ -1,0 +1,53 @@
+# Semgrep SAST (.semgrep.yml, severity ERROR blocks) - BEFORE: git tag v1.0-vulnerable
+┌─────────────┐
+└─────────────┘
+ ─────────────────────────────        ────────────────                                                                  
+┌──────────────┐
+│ Scan Summary │
+└──────────────┘
+✅ Scan completed successfully.
+ • Findings: 7 (7 blocking)
+ • Rules run: 5
+ • Targets scanned: 20
+ • Parsed lines: ~100.0%
+ • No ignore information available
+Ran 5 rules on 20 files: 7 findings.
+┌─────────────────┐
+│ 7 Code Findings │
+└─────────────────┘
+    app/config.py
+   ❯❯❱ secops-hardcoded-secret-fallback
+          ❰❰ Blocking ❱❱
+          Secret-like setting has a hardcoded default value (CWE-798, OWASP A07:2021). Secrets must come from
+          the environment / a secret store with NO fallback.                                                 
+           13┆ SECRET_KEY = os.getenv("SECRET_KEY", "<REDACTED>")
+            ⋮┆----------------------------------------
+           17┆ SECRET_KEY = os.getenv("SECRET_KEY", "<REDACTED>")
+            ⋮┆----------------------------------------
+           18┆ INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY",
+               "<REDACTED>")
+    app/routes/api.py
+   ❯❯❱ secops-sqli-string-built-query
+          ❰❰ Blocking ❱❱
+          SQL statement built with an f-string / concatenation / % / .format() and then executed (CWE-89,
+          OWASP A03:2021 Injection). Pass values as parameters (db.execute("... WHERE x = ?", (value,))) 
+          instead.                                                                                       
+           50┆ raw_sql = f"SELECT id, title, category, priority, status, description FROM tickets WHERE
+               title LIKE '%{query}%' OR description LIKE '%{query}%';"                                
+           51┆ cursor = db.execute(raw_sql)
+    app/templates/dashboard.html
+   ❯❯❱ secops-dom-xss-innerhtml
+          ❰❰ Blocking ❱❱
+          Assignment to innerHTML/outerHTML renders markup (CWE-79 DOM XSS). Use textContent or createElement
+          instead.                                                                                           
+          148┆ itemsDiv.innerHTML = data.results.map(r => `
+            ⋮┆----------------------------------------
+          156┆ itemsDiv.innerHTML = `<pre style="font-size: 0.75rem; color: #dc2626; background: #fee2e2;
+               padding: 0.5rem; border-radius: 4px;">Executed Query: ${data.executed_query}</pre>`;      
+    app/templates/ticket_detail.html
+   ❯❯❱ secops-jinja2-safe-filter
+          ❰❰ Blocking ❱❱
+          Jinja2 '|safe' disables autoescaping (CWE-79 stored/reflected XSS, OWASP A03:2021). Render user data
+          with plain {{ value }}.                                                                             
+           81┆ {{ c.comment | safe }}
+exit code: 1 (1 = pipeline blocked)

@@ -1,0 +1,35 @@
+# DAST before remediation - target: git tag v1.0-vulnerable (http://127.0.0.1:5001)
+# command: python dast/run_dast.py --target http://127.0.0.1:5001
+================================================================================
+           AUTOMATED DAST DYNAMIC APPLICATION SECURITY SCANNER                  
+           Target: http://127.0.0.1:5001                                                  
+================================================================================
+
+[*] DAST Test 1: Testing SQL Injection on Ticket Search...
+    [VULNERABLE] SQL Injection confirmed! Extracted 9 database records.
+
+[*] DAST Test 2: Testing Stored Cross-Site Scripting (XSS)...
+    [VULNERABLE] Stored XSS confirmed! Unescaped script payload rendered in DOM.
+
+[*] DAST Test 3: Testing Insecure Direct Object Reference (IDOR)...
+    [VULNERABLE] IDOR confirmed! anonymous client read alice's Ticket #1 (sensitive VPN IP disclosed).
+
+[*] DAST Test 4: Testing Exposed Diagnostic / Debug Endpoint...
+    [VULNERABLE] Information disclosure confirmed! Diagnostic endpoint exposed internal keys.
+
+[*] DAST Test 5: Checking browser security headers (defence in depth)...
+    [VULNERABLE] Missing headers: Content-Security-Policy, X-Content-Type-Options, X-Frame-Options
+
+================================================================================
+                           DAST SCAN RESULTS SUMMARY                            
+================================================================================
+  VULN-01: CONFIRMED_VULNERABLE - SQL Injection (OWASP A03)
+  VULN-02: CONFIRMED_VULNERABLE - Stored Cross-Site Scripting (OWASP A03)
+  VULN-03: CONFIRMED_VULNERABLE - Broken Access Control / IDOR (OWASP A01)
+  VULN-04: CONFIRMED_VULNERABLE - Security Misconfiguration (OWASP A05)
+  HARDEN-01: CONFIRMED_VULNERABLE - Missing security headers (OWASP A05)
+================================================================================
+Detailed DAST report written to: /tmp/dast_before.json
+>>> DAST ASSESSMENT FAILED: Active exploitable vulnerabilities confirmed.
+
+exit code: 1

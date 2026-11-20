@@ -1,9 +1,38 @@
+import re
+from functools import wraps
+from urllib.parse import urlparse
+
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g
 from werkzeug.security import check_password_hash, generate_password_hash
-from functools import wraps
+
 from app.database import get_db
+from app.metrics import record_auth_failure
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$")
+MIN_PASSWORD_LENGTH = 10
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def audit(action, details, user_id=None):
+    """Append an entry to the audit log (no passwords or secrets, ever)."""
+    db = get_db()
+    db.execute(
+        "INSERT INTO audit_logs (user_id, action, ip_address, details) VALUES (?, ?, ?, ?);",
+        (user_id if user_id is not None else session.get('user_id'), action, request.remote_addr, details)
+    )
+    db.commit()
+
+
+def _safe_next(target):
+    """Only allow same-site relative redirects (prevents open redirect)."""
+    if not target:
+        return None
+    parsed = urlparse(target)
+    if parsed.scheme or parsed.netloc or not target.startswith('/') or target.startswith('//'):
+        return None
+    return target
 
 def login_required(view):
     """Decorator ensuring a route requires an authenticated session."""
@@ -11,7 +40,7 @@ def login_required(view):
     def wrapped_view(**kwargs):
         if 'user_id' not in session:
             flash("Please log in to access this resource.", "warning")
-            return redirect(url_for('auth.login', next=request.url))
+            return redirect(url_for('auth.login', next=request.full_path.rstrip('?')))
         return view(**kwargs)
     return wrapped_view
 
@@ -54,16 +83,14 @@ def login():
             session['role'] = user['role']
             session['email'] = user['email']
 
-            db.execute(
-                "INSERT INTO audit_logs (user_id, action, ip_address, details) VALUES (?, ?, ?, ?);",
-                (user['id'], "LOGIN_SUCCESS", request.remote_addr, f"User {user['username']} logged in")
-            )
-            db.commit()
+            audit("LOGIN_SUCCESS", f"User {user['username']} logged in", user_id=user['id'])
 
             flash(f"Welcome back, {user['username']}! Logged in as {user['role'].upper()}.", "success")
-            next_url = request.args.get('next')
+            next_url = _safe_next(request.args.get('next'))
             return redirect(next_url or url_for('tickets.dashboard'))
-        
+
+        record_auth_failure(username[:64])
+        audit("LOGIN_FAILURE", f"Failed login for '{username[:64]}'", user_id=None)
         flash("Invalid credentials. Please verify your username and password.", "danger")
 
     return render_template('login.html')
@@ -79,6 +106,13 @@ def register():
         if not username or not email or not password:
             flash("All fields are required.", "danger")
             return render_template('register.html')
+        if not USERNAME_RE.match(username) or not EMAIL_RE.match(email):
+            flash("Invalid username (3-32 letters, digits, . _ -) or email address.", "danger")
+            return render_template('register.html')
+        if len(password) < MIN_PASSWORD_LENGTH:
+            flash(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.", "danger")
+            return render_template('register.html')
+        department = department[:64]
 
         db = get_db()
         existing = db.execute("SELECT id FROM users WHERE username = ? OR email = ?;", (username, email)).fetchone()
@@ -98,6 +132,8 @@ def register():
 
 @auth_bp.route('/logout')
 def logout():
+    if session.get('user_id'):
+        audit("LOGOUT", f"User {session.get('username')} logged out")
     session.clear()
     flash("You have been securely logged out.", "info")
     return redirect(url_for('auth.login'))

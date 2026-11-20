@@ -1,20 +1,28 @@
-import sqlite3
 from werkzeug.security import generate_password_hash
-from app.database import init_db
+from app.database import connect_with_retry, init_schema, acquire_seed_lock, release_seed_lock
 
-def seed_database(db_path="helpdesk.db"):
-    """Populate database with schema and fictional sensitive enterprise data."""
-    init_db(db_path)
-    conn = sqlite3.connect(db_path)
-    conn.execute("PRAGMA foreign_keys = ON;")
-    cursor = conn.cursor()
 
-    # Check if already seeded
-    cursor.execute("SELECT COUNT(*) FROM users;")
-    if cursor.fetchone()[0] > 0:
-        conn.close()
-        return
+def seed_database(config):
+    """Create the schema and load fictional enterprise data (idempotent).
 
+    Safe with several replicas / gunicorn workers starting at once: on
+    PostgreSQL a transaction-independent advisory lock serialises seeding.
+    """
+    db = connect_with_retry(config)
+    try:
+        acquire_seed_lock(db)
+        init_schema(db)
+        if db.execute("SELECT COUNT(*) FROM users;").fetchone()[0] > 0:
+            return
+        _insert_seed_rows(db)
+        db.commit()
+        print("Database seeded with fictional users and tickets.")
+    finally:
+        release_seed_lock(db)
+        db.close()
+
+
+def _insert_seed_rows(db):
     # 1. Seed Users (Admin & Standard Users)
     users = [
         ("admin", "admin@tekup.tn", generate_password_hash("AdminPass2026!"), "admin", "Cybersecurity & IT Ops"),
@@ -23,10 +31,11 @@ def seed_database(db_path="helpdesk.db"):
         ("carol", "carol.dev@tekup.tn", generate_password_hash("CarolQA#2026"), "user", "Quality Assurance")
     ]
 
-    cursor.executemany("""
+    for row in users:
+        db.execute("""
         INSERT INTO users (username, email, password_hash, role, department)
         VALUES (?, ?, ?, ?, ?);
-    """, users)
+    """, row)
 
     # 2. Seed Fictional Sensitive Tickets
     # author_id: 1=admin, 2=alice, 3=bob, 4=carol
@@ -83,10 +92,11 @@ def seed_database(db_path="helpdesk.db"):
         )
     ]
 
-    cursor.executemany("""
+    for row in tickets:
+        db.execute("""
         INSERT INTO tickets (title, category, priority, status, description, author_id, assigned_to)
         VALUES (?, ?, ?, ?, ?, ?, ?);
-    """, tickets)
+    """, row)
 
     # 3. Seed Ticket Comments
     comments = [
@@ -96,10 +106,11 @@ def seed_database(db_path="helpdesk.db"):
         (4, 3, "Bob: Verified S3 bucket ACL via AWS CLI test suite. Public access blocked.")
     ]
 
-    cursor.executemany("""
+    for row in comments:
+        db.execute("""
         INSERT INTO comments (ticket_id, author_id, comment)
         VALUES (?, ?, ?);
-    """, comments)
+    """, row)
 
     # 4. Seed Audit Logs
     audit = [
@@ -107,14 +118,8 @@ def seed_database(db_path="helpdesk.db"):
         (2, "TICKET_CREATED", "192.168.1.25", "Alice created ticket #1"),
         (3, "TICKET_CREATED", "192.168.1.42", "Bob created ticket #2")
     ]
-    cursor.executemany("""
+    for row in audit:
+        db.execute("""
         INSERT INTO audit_logs (user_id, action, ip_address, details)
         VALUES (?, ?, ?, ?);
-    """, audit)
-
-    conn.commit()
-    conn.close()
-    print("Database seeded with fictional users and sensitive tickets successfully.")
-
-if __name__ == "__main__":
-    seed_database()
+    """, row)

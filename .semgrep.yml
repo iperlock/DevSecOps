@@ -1,80 +1,131 @@
 # ==============================================================================
-# Semgrep Custom SAST Rules for SecDesk Application
-# Compliance: Section 4.3 (Static Analysis for OWASP Top 10 vulnerabilities)
+# Semgrep custom SAST rules for SecDesk (run together with p/owasp-top-ten in CI)
+# Blocking policy: severity ERROR fails the pipeline (docs/security_blocking_policy.md)
+# Validate locally:  semgrep scan --config .semgrep.yml --severity ERROR --error
 # ==============================================================================
-
 rules:
-  - id: secops-sqli-string-concatenation
+  - id: secops-sqli-string-built-query
     languages: [python]
     severity: ERROR
     message: >-
-      CRITICAL: Detected direct SQL string concatenation or f-string in database query.
-      This introduces OWASP A03:2021 SQL Injection vulnerability. Use parameterized
-      queries with placeholders (?) instead of raw string formatting.
-    patterns:
-      - pattern-either:
-          - pattern: $DB.execute(f"SELECT ... {$VAR} ...")
-          - pattern: $DB.execute("SELECT ... %s ..." % $VAR)
-          - pattern: $DB.execute("SELECT ... " + $VAR)
-          - pattern: $RAW_SQL = f"SELECT ... {$VAR} ..."; ...; $DB.execute($RAW_SQL)
+      SQL statement built with an f-string / concatenation / % / .format() and then
+      executed (CWE-89, OWASP A03:2021 Injection). Pass values as parameters
+      (db.execute("... WHERE x = ?", (value,))) instead.
+    pattern-either:
+      - pattern: $DB.execute(f"...", ...)
+      - pattern: $DB.execute("..." + $X, ...)
+      - pattern: $DB.execute("..." % $X, ...)
+      - pattern: $DB.execute("...".format(...), ...)
+      - pattern: |
+          $Q = f"..."
+          ...
+          $DB.execute($Q, ...)
+      - pattern: |
+          $Q = "..." + $X
+          ...
+          $DB.execute($Q, ...)
     metadata:
-      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      cwe: "CWE-89"
       owasp: "A03:2021 - Injection"
       blocking: true
 
-  - id: secops-jinja2-unescaped-safe-filter
-    languages: [generic]
+  - id: secops-jinja2-safe-filter
+    languages: [regex]
+    severity: ERROR
     paths:
       include: ["*.html", "*.jinja", "*.jinja2"]
-    severity: ERROR
     message: >-
-      HIGH: Detected unescaped user input rendered with '| safe' filter.
-      This allows OWASP A03:2021 Stored/Reflected Cross-Site Scripting (XSS).
-      Remove the '| safe' filter or use bleach sanitization.
-    pattern: "{{ $VAR | safe }}"
+      Jinja2 '|safe' disables autoescaping (CWE-79 stored/reflected XSS, OWASP A03:2021).
+      Render user data with plain {{ value }}.
+    pattern-regex: '\{\{[^}]*\|\s*safe\b[^}]*\}\}'
     metadata:
-      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      cwe: "CWE-79"
       owasp: "A03:2021 - Injection"
       blocking: true
 
-  - id: secops-insecure-direct-object-reference
+  - id: secops-dom-xss-innerhtml
+    languages: [regex]
+    severity: ERROR
+    paths:
+      include: ["*.html", "*.js"]
+    message: >-
+      Assignment to innerHTML/outerHTML renders markup (CWE-79 DOM XSS).
+      Use textContent or createElement instead.
+    pattern-regex: '\.(innerHTML|outerHTML)\s*\+?='
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      blocking: true
+
+  - id: secops-hardcoded-secret-fallback
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Secret-like setting has a hardcoded default value (CWE-798, OWASP A07:2021).
+      Secrets must come from the environment / a secret store with NO fallback.
+    patterns:
+      - pattern-either:
+          - pattern: os.getenv("$NAME", "$VALUE")
+          - pattern: os.environ.get("$NAME", "$VALUE")
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i).*(secret|key|token|password|passwd).*'
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '.+'
+    metadata:
+      cwe: "CWE-798"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+      blocking: true
+
+  - id: secops-flask-debug-enabled
+    languages: [python]
+    severity: ERROR
+    message: "Flask debug mode exposes the Werkzeug debugger (remote code execution). Never hardcode debug=True."
+    pattern: $APP.run(..., debug=True, ...)
+    metadata:
+      cwe: "CWE-489"
+      owasp: "A05:2021 - Security Misconfiguration"
+      blocking: true
+
+  - id: secops-unauthenticated-object-route
     languages: [python]
     severity: WARNING
     message: >-
-      HIGH: Endpoint fetches sensitive object by ID without checking current session
-      user ownership or administrative role. This allows Insecure Direct Object Reference (IDOR).
+      Route takes an object id but never consults the session or an authorisation
+      helper: possible IDOR (CWE-639, OWASP A01:2021). Heuristic - review manually.
     patterns:
       - pattern: |
-          @$BP.route('/tickets/<int:$ID>', ...)
-          def $FUNC($ID):
+          @$BP.route("$PATH", ...)
+          def $FUNC(..., $ID, ...):
               ...
-              $TICKET = $DB.execute("SELECT ... WHERE ... id = ?", ($ID,)).fetchone()
-              ...
-              return jsonify(...)
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '.*<int:.*'
       - pattern-not: |
-          @$BP.route('/tickets/<int:$ID>', ...)
-          def $FUNC($ID):
+          @$BP.route("$PATH", ...)
+          def $FUNC(...):
               ...
-              if ...session...:
-                  ...
+              session
+              ...
+      - pattern-not: |
+          @$BP.route("$PATH", ...)
+          def $FUNC(...):
+              ...
+              _load_ticket_or_403(...)
+              ...
+      - pattern-not: |
+          @$BP.route("$PATH", ...)
+          def $FUNC(...):
+              ...
+              $D = _api_login_required()
+              ...
+      - pattern-not: |
+          @$BP.route("$PATH", ...)
+          @admin_required
+          def $FUNC(...):
+              ...
     metadata:
-      cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+      cwe: "CWE-639"
       owasp: "A01:2021 - Broken Access Control"
-      blocking: true
-
-  - id: secops-hardcoded-secret-key-fallback
-    languages: [python]
-    severity: ERROR
-    message: >-
-      CRITICAL: Detected hardcoded fallback secret in configuration file.
-      Secrets must be injected dynamically via environment variables or secrets vault.
-    pattern: os.getenv($VAR, "$SECRET")
-    patterns:
-      - pattern-inside: |
-          class Config:
-              ...
-      - pattern-regex: "(?i)(fictional-helpdesk-session|fictional_token)"
-    metadata:
-      cwe: "CWE-798: Use of Hard-coded Credentials"
-      owasp: "A07:2021 - Identification and Authentication Failures"
-      blocking: true
+      blocking: false

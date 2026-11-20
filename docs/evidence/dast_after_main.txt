@@ -1,0 +1,35 @@
+# DAST after remediation - target: main (http://127.0.0.1:5000)
+# command: python dast/run_dast.py --target http://127.0.0.1:5000
+================================================================================
+           AUTOMATED DAST DYNAMIC APPLICATION SECURITY SCANNER                  
+           Target: http://127.0.0.1:5000                                                  
+================================================================================
+
+[*] DAST Test 1: Testing SQL Injection on Ticket Search...
+    [SECURE] SQL Injection neutralized. Parameterized query executed safely.
+
+[*] DAST Test 2: Testing Stored Cross-Site Scripting (XSS)...
+    [SECURE] Stored XSS neutralized. HTML entities properly escaped.
+
+[*] DAST Test 3: Testing Insecure Direct Object Reference (IDOR)...
+    [SECURE] IDOR neutralized. anonymous -> 401, non-owner -> 403.
+
+[*] DAST Test 4: Testing Exposed Diagnostic / Debug Endpoint...
+    [SECURE] Diagnostic endpoint restricted from unauthorized access (403).
+
+[*] DAST Test 5: Checking browser security headers (defence in depth)...
+    [SECURE] CSP, X-Content-Type-Options and X-Frame-Options present.
+
+================================================================================
+                           DAST SCAN RESULTS SUMMARY                            
+================================================================================
+  VULN-01: REMEDIATED_SAFE - Passed
+  VULN-02: REMEDIATED_SAFE - Passed
+  VULN-03: REMEDIATED_SAFE - Passed
+  VULN-04: REMEDIATED_SAFE - Passed
+  HARDEN-01: REMEDIATED_SAFE - Passed
+================================================================================
+Detailed DAST report written to: /tmp/dast_after.json
+>>> DAST ASSESSMENT PASSED: All tested vulnerabilities remediated.
+
+exit code: 0

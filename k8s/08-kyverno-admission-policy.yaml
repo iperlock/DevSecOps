@@ -89,3 +89,19 @@ spec:
                   capabilities:
                     drop:
                       - ALL
+
+    # Rule 5: Images must use an explicit, immutable-ish tag (no :latest)
+    - name: disallow-latest-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - helpdesk-prod
+      validate:
+        message: "Images must be pinned to an explicit version tag, ':latest' is not allowed."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest & *:*"

@@ -33,3 +33,14 @@ groups:
         annotations:
           summary: "Backend server error rate exceeded 5%"
           description: "Database exceptions or unhandled runtime faults observed."
+
+      # Alert 4: Brute force / credential stuffing
+      - alert: LoginBruteForceSuspected
+        expr: sum(rate(helpdesk_auth_failures_total[1m])) * 60 > 10
+        for: 30s
+        labels:
+          severity: warning
+          category: authentication
+        annotations:
+          summary: "More than 10 failed logins per minute"
+          description: "Possible password guessing against /login."

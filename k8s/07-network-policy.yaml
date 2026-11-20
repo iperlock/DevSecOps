@@ -29,10 +29,9 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Allow incoming HTTP traffic to web application
-    - from:
-        - namespaceSelector: {}
-      ports:
+    # The web tier is the public entry point: HTTP on 5000 only, from any source
+    # (NodePort / port-forward / ingress controller). Every other port is denied.
+    - ports:
         - protocol: TCP
           port: 5000
   egress:

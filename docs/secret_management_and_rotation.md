@@ -1,95 +1,107 @@
-# Secret Management & Emergency Rotation Procedure
-**Institution:** TEK-UP University — ING-5-SSIR DevSecOps  
-**Project:** SecDesk HelpDesk Platform  
-**Compliance Reference:** Section 4.4 & Deliverable Section 7
+# Secret Management & Rotation Procedure
+**Institution:** TEK-UP University - ING-5-SSIR DevSecOps
+**Project:** SecDesk HelpDesk Platform
+**Compliance reference:** Sections 4.4, 4.5 and 9 (fictional secrets only, never display values)
 
 ---
 
-## 1. Zero-Plaintext Storage Principles
+## 1. Principles
 
-In strict adherence to DevSecOps standards and Section 4.4:
-1. **Fictional Values Exclusively:** No production or real-world credentials exist within this codebase. All tokens, passwords, and keys are clearly marked fictional test mocks.
-2. **Decoupled Runtime Injection:** Secrets are never hardcoded in source code or baked into Docker container image layers. At runtime:
-   * **In Docker Compose:** Injected via host environment variables (`.env` omitted from Git).
-   * **In Kubernetes:** Injected dynamically into Pod environment variables from Kubernetes `Secret` objects (`k8s/01-secret.yaml`).
-3. **Automated Gate Enforcement:** Gitleaks runs on every Git push, scanning working trees and commit history to prevent accidental credential commits.
+1. **Fictional values only.** No real credential exists anywhere in this project.
+2. **No secret in git, in images, or as a default in code.** `app/config.py` reads `SECRET_KEY` from the
+   environment with *no fallback*; the application refuses to start without it (fail closed).
+3. **Generated per environment, injected at runtime.**
 
----
+| Environment | Where secrets come from | How they are created |
+| :--- | :--- | :--- |
+| Developer laptop / Docker Compose | `.env` (git-ignored **and** docker-ignored) | `python scripts/generate_env.py` (random values, never printed) |
+| Kubernetes (`helpdesk-prod`) | Secret `helpdesk-secrets`, mounted as env vars via `secretKeyRef` | `scripts/deploy_k8s.sh` / `.ps1` on first deploy; `k8s/01-secret.example.yaml` documents the keys and holds **no values** |
+| CI (GitHub Actions) | Generated inside the job (`openssl rand`), masked with `::add-mask::` | per run, thrown away afterwards |
 
-## 2. Emergency Incident Scenario: Exposed Secret
-
-During development, a developer inadvertently commits a fictional internal API key to a feature branch:
-```python
-# Exposed line in app/config.py
-INTERNAL_API_KEY = "fictional_token_secops_live_test_7f8a9b0c1d2e"
-```
-Gitleaks detects the string and immediately halts the CI/CD pipeline.
+4. **Automated enforcement.** Gitleaks scans the full git history on every push/PR (`.gitleaks.toml`, always
+   `--redact`). An optional pre-commit hook (`.pre-commit-config.yaml`) stops a secret before it is committed.
 
 ---
 
-## 3. Strict 3-Step Rotation Lifecycle (Order Matters!)
+## 2. What happened in this project (VULN-05)
 
-> [!CRITICAL]
-> **Order of Operations:** You must **REVOKE or REPLACE** the secret at the authorization provider **FIRST**, before rewriting Git history or cleaning up code. Cleaning code first leaves the exposed credential active and exploitable in the wild!
+The pre-remediation baseline (tag `v1.0-vulnerable`) contained fictional secrets as code fallbacks
+(`os.getenv("SECRET_KEY", "<REDACTED>")`), in `.env.example`, as `${VAR:-default}` values in
+`docker-compose.yml` and as plaintext `stringData` in `k8s/01-secret.yaml`. Gitleaks with the project rules
+reports **34 findings** on that tree (`docs/evidence/gitleaks_before_v1.0-vulnerable.txt`, values redacted).
+
+The remediation followed the mandatory order:
 
 ```
-+--------------------------+       +--------------------------+       +--------------------------+
-| 1. REVOKE / REPLACE      | ----> | 2. UPDATE RUNTIME INJECT | ----> | 3. SANITIZE & CLEANUP    |
-| (Authorization Provider) |       | (K8s Secret / CI/CD Env) |       | (Code / Git History)     |
-+--------------------------+       +--------------------------+       +--------------------------+
+ 1. REVOKE / REPLACE          2. INJECT AT RUNTIME              3. CLEAN UP
+ old values made useless  ->  .env / k8s Secret / CI masked ->  code, compose, manifests, docs;
+ (new random secrets)         variables                         history handled (see 4.)
 ```
 
-### Step 1: Revoke and Replace the Compromised Credential
-Immediately invalidate the compromised token in the identity provider or database:
+1. **Revoke / replace first.** Every environment now gets freshly generated secrets, so the leaked fictional
+   values are accepted nowhere (a leaked `SECRET_KEY` would otherwise let anyone forge session cookies).
+2. **Inject at runtime** as in the table above.
+3. **Clean up**: fallbacks removed from `app/config.py`, compose now *requires* the values
+   (`${SECRET_KEY:?...}`), the Secret manifest was replaced by a value-less example, docs were redacted.
+   Gitleaks now reports **0 findings** (`docs/evidence/gitleaks_after_main.txt`).
+
+---
+
+## 3. Routine and emergency rotation
+
+**Docker Compose / laptop**
 ```bash
-# Invalidate compromised API token
-curl -X POST "https://auth.internal.tekup.tn/api/v1/tokens/revoke" \
-  -H "Authorization: Bearer $SUPER_ADMIN_TOKEN" \
-  -d '{"token_id": "fictional_token_secops_live_test_7f8a9b0c1d2e"}'
-
-# Generate cryptographically secure replacement token
-NEW_TOKEN=$(openssl rand -hex 24)
-echo "Generated Replacement: $NEW_TOKEN"
+python scripts/generate_env.py --force     # new SECRET_KEY, API key and DB password (values not displayed)
+docker compose down -v && docker compose up -d --build   # -v: the DB volume was initialised with the old password
 ```
 
-### Step 2: Update Runtime Secrets in Kubernetes & CI/CD
-Update the live cluster secret without exposing it to Git:
+**Kubernetes** (session key and internal API key - logs every user out):
 ```bash
-# Update Kubernetes Secret in production namespace
-kubectl create secret generic helpdesk-secrets \
-  --namespace=helpdesk-prod \
-  --from-literal=SECRET_KEY="$(openssl rand -hex 32)" \
-  --from-literal=INTERNAL_API_KEY="$NEW_TOKEN" \
-  --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
-  --dry-run=client -o yaml | kubectl apply -f -
+./scripts/deploy_k8s.sh --rotate           # Windows: .\scripts\deploy_k8s.ps1 -Rotate
+```
 
-# Rolling restart pods to consume updated credentials
+**Kubernetes database password** (PostgreSQL stores it, so change it in the database first, then the Secret):
+```bash
+NEW=$(python3 -c "import secrets;print(secrets.token_urlsafe(24))")
+kubectl exec -n helpdesk-prod deploy/helpdesk-db -- \
+  psql -U secops_admin -d helpdesk -c "ALTER USER secops_admin WITH PASSWORD '$NEW';"
+kubectl patch secret helpdesk-secrets -n helpdesk-prod --type merge -p \
+  "{\"stringData\":{\"POSTGRES_PASSWORD\":\"$NEW\",\"DATABASE_URL\":\"postgresql://secops_admin:$NEW@helpdesk-db:5432/helpdesk\"}}"
 kubectl rollout restart deployment/helpdesk-web -n helpdesk-prod
-```
-
-### Step 3: Sanitize Codebase and Purge Version Control
-Remove hardcoded fallbacks from source code and replace with runtime environment lookups:
-```python
-# app/config.py (Remediated)
-INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
-if not INTERNAL_API_KEY and not DEBUG:
-    raise RuntimeError("CRITICAL: INTERNAL_API_KEY must be injected via environment!")
-```
-
-If the secret was committed to Git history, purge it using `git filter-repo` or BFG:
-```bash
-# Eradicate commit record from history
-git filter-repo --replace-text <(echo "fictional_token_secops_live_test_7f8a9b0c1d2e==>REDACTED_MOCK_TOKEN")
-git push origin main --force
+unset NEW
 ```
 
 ---
 
-## 4. Verification
+## 4. Git history: what we did and why
 
-After performing the rotation:
-1. Gitleaks scanner is rerun:
-   ```bash
-   gitleaks dir --config .gitleaks.toml --verbose
-   ```
-2. Result: **0 leaks detected**. Pipeline resumes with all green security checks.
+A secret that was pushed stays in the history of every clone. Rewriting history therefore comes **after**
+revoking it - rewriting alone protects nothing, because forks and clones keep the old commits.
+
+* For this project the old fictional values were **rotated** (step 1), so the copies in history are dead.
+* `.gitleaksignore` lists the historical findings **by fingerprint only** (commit:file:rule:line - no values),
+  so the history scan stays meaningful: *any new* leak still fails the pipeline.
+* A full purge is possible but rewrites shared history (all collaborators must re-clone):
+  ```bash
+  pip install git-filter-repo
+  git filter-repo --replace-text replacements.txt     # file lists the old values => "REDACTED"
+  git push --force --all && git push --force --tags
+  ```
+
+---
+
+## 5. Demo: a leaked secret blocks the pipeline
+
+```bash
+git switch -c demo/secret-leak
+python scripts/demo_inject.py secret plant           # fictional token in app/legacy_sync_client.py
+python scripts/run_security_pipeline.py              # Stage 2 Gitleaks: BLOCKED (value redacted)
+git add -A && git commit -m "feat: legacy sync client" && git push -u origin demo/secret-leak
+#   -> GitHub Actions: "2. Secret scanning" fails
+
+# 1) revoke/replace: the planted token is fictional and random - treat it as revoked, real value lives in .env / Secret
+python scripts/demo_inject.py secret remove          # code now reads INTERNAL_API_KEY from the environment
+# 2) clean the branch history too, so the leaked commit disappears
+git add -A && git commit --amend --no-edit && git push --force-with-lease
+#   -> pipeline green again
+```

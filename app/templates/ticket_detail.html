@@ -73,14 +73,8 @@
               </span>
               <span style="color: #94a3b8;">{{ c.created_at }}</span>
             </div>
-            <!-- VULN-02: Stored XSS - Intentional unescaped safe filter in vulnerable mode, escaped in remediated mode -->
-            <div style="font-size: 0.9rem; color: #334155;">
-              {% if security_patched %}
-                {{ c.comment }}
-              {% else %}
-                {{ c.comment | safe }}
-              {% endif %}
-            </div>
+            <!-- VULN-02 remediated: comments rendered with Jinja2 autoescaping (no "safe" filter) -->
+            <div style="font-size: 0.9rem; color: #334155; white-space: pre-wrap;">{{ c.comment }}</div>
           </div>
         {% endfor %}
       {% else %}

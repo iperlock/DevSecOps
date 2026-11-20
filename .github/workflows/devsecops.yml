@@ -1,165 +1,240 @@
-name: SecDesk DevSecOps Automated Pipeline
+# ==============================================================================
+# SecDesk DevSecOps pipeline (Section 4.3)
+#   build+tests -> secrets (Gitleaks) -> SAST (Semgrep) -> SCA (Trivy fs)
+#   -> image build -> image scan (Trivy) -> deploy test instance -> DAST
+#   (custom probes + OWASP ZAP baseline) -> Kubernetes manifest audit
+#   -> kind deployment smoke test
+# Blocking policy: docs/security_blocking_policy.md
+# All third-party actions are pinned to a full commit SHA (supply-chain hygiene).
+# ==============================================================================
+name: SecDesk DevSecOps Pipeline
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop, "demo/**"]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  SEMGREP_VERSION: "1.186.0"
+  TRIVY_VERSION: "v0.76.2"
+  IMAGE: secops-helpdesk:ci-${{ github.sha }}
 
 jobs:
-  # ============================================================================
-  # Stage 1: Build & Functional Verification
-  # ============================================================================
+  # ---------------------------------------------------------------------------
   build-and-test:
-    name: "Stage 1: Build & Unit Tests"
+    name: "1. Build & tests (SQLite + PostgreSQL)"
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Setup Python Runtime 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-
-      - name: Install Application & Test Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Execute Automated Test Suite (pytest)
-        run: |
-          python -m pytest -v --junitxml=test-results.xml
-
-  # ============================================================================
-  # Stage 2: Secret Scanning (Gitleaks) - Zero Tolerance Gate
-  # ============================================================================
-  secret-scan:
-    name: "Stage 2: Secret Scanning (Gitleaks)"
-    needs: build-and-test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code (Full History)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Run Gitleaks Secret Detection
-        uses: gitleaks/gitleaks-action@v2
+    services:
+      postgres:
+        image: postgres:16-alpine
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-
-  # ============================================================================
-  # Stage 3: Static Application Security Testing (Semgrep SAST)
-  # ============================================================================
-  sast-analysis:
-    name: "Stage 3: SAST Analysis (Semgrep)"
-    needs: build-and-test
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep:latest
+          POSTGRES_HOST_AUTH_METHOD: trust   # throwaway CI database, no credential needed
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Execute Semgrep OWASP Top 10 Security Scan
-        run: |
-          semgrep scan --config .semgrep.yml --config p/owasp-top-ten --error --exclude=tests/
-
-  # ============================================================================
-  # Stage 4: Dependency Vulnerability Scanning (Trivy FS / SCA)
-  # ============================================================================
-  dependency-scan:
-    name: "Stage 4: Dependency SCA (Trivy)"
-    needs: build-and-test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Run Trivy Filesystem Dependency Scanner
-        uses: aquasecurity/trivy-action@master
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          scan-type: 'fs'
-          config: 'trivy.yaml'
-          exit-code: '1'
-          severity: 'HIGH,CRITICAL'
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Unit, security-regression and DAST-probe tests
+        env:
+          TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
+        run: python -m pytest -v --junitxml=test-results.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: test-results, path: test-results.xml }
 
-  # ============================================================================
-  # Stage 5: Container Build & Image Scanning (Trivy Image)
-  # ============================================================================
-  container-security:
-    name: "Stage 5: Container Image Scan (Trivy)"
-    needs: [secret-scan, sast-analysis, dependency-scan]
+  # ---------------------------------------------------------------------------
+  secret-scan:
+    name: "2. Secret scanning (Gitleaks, full history)"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - name: Install Gitleaks (pinned + checksum verified)
+        run: |
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks && sudo mv gitleaks /usr/local/bin/
+      - name: Scan every commit (values are redacted, never printed)
+        run: gitleaks git --config .gitleaks.toml --redact --verbose --no-banner .
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+  # ---------------------------------------------------------------------------
+  sast:
+    name: "3. SAST (Semgrep)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - run: pip install "semgrep==${SEMGREP_VERSION}"
+      - name: Blocking scan (severity ERROR - custom rules + OWASP Top 10 ruleset)
+        run: >-
+          semgrep scan --metrics=off --disable-version-check
+          --config .semgrep.yml --config p/owasp-top-ten
+          --severity ERROR --error
+          app dast scripts run.py
+      - name: Informational scan (WARNING/INFO - reported, not blocking)
+        continue-on-error: true
+        run: >-
+          semgrep scan --metrics=off --disable-version-check
+          --config .semgrep.yml --config p/owasp-top-ten
+          app dast scripts run.py
 
-      - name: Build Hardened Container Image
-        uses: docker/build-push-action@v5
+  # ---------------------------------------------------------------------------
+  dependency-scan:
+    name: "4. Dependency & config scan (Trivy fs)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          trivy-config: trivy.yaml
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+
+  # ---------------------------------------------------------------------------
+  image-build-scan-dast:
+    name: "5-7. Image build, image scan, test deployment & DAST"
+    needs: [build-and-test, secret-scan, sast, dependency-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push the approved image to ghcr.io (main only)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build hardened multi-stage image
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: .
-          file: ./Dockerfile
           push: false
-          tags: secops-helpdesk:${{ github.sha }}
           load: true
+          tags: ${{ env.IMAGE }}
 
-      - name: Run Trivy Container Image Scanner
-        uses: aquasecurity/trivy-action@master
+      - name: Image scan (Trivy - OS packages + Python libraries)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: secops-helpdesk:${{ github.sha }}
-          exit-code: '1'
-          severity: 'HIGH,CRITICAL'
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
 
-  # ============================================================================
-  # Stage 6: Kubernetes Manifest Hardening & Linting
-  # ============================================================================
+      - name: Image hygiene checks (non-root, no .git / .env / tests inside)
+        run: |
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = "10001"
+          docker run --rm --entrypoint sh "$IMAGE" -c \
+            'test ! -e /app/.git && test ! -e /app/.env && test ! -e /app/tests && ! command -v pip'
+          echo "image runs as UID 10001 and contains no .git, .env, tests or pip"
+
+      - name: Deploy ephemeral test instance (app + PostgreSQL, random secrets)
+        run: |
+          PGPASS="$(openssl rand -hex 24)"; echo "::add-mask::$PGPASS"
+          APPKEY="$(openssl rand -hex 32)"; echo "::add-mask::$APPKEY"
+          docker network create dast-net
+          docker run -d --name helpdesk-db --network dast-net \
+            -e POSTGRES_DB=helpdesk -e POSTGRES_USER=secops -e POSTGRES_PASSWORD="$PGPASS" postgres:16-alpine
+          for i in $(seq 1 30); do docker exec helpdesk-db pg_isready -U secops -d helpdesk && break; sleep 2; done
+          docker run -d --name helpdesk-web --network dast-net -p 5000:5000 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e SECRET_KEY="$APPKEY" \
+            -e DATABASE_URL="postgresql://secops:${PGPASS}@helpdesk-db:5432/helpdesk" "$IMAGE"
+          for i in $(seq 1 30); do curl -fsS http://localhost:5000/api/v1/health && break; sleep 2; done
+          curl -fsS http://localhost:5000/api/v1/health
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - name: DAST - targeted exploit probes against the live container
+        run: |
+          pip install requests
+          python dast/run_dast.py --target http://localhost:5000 --output dast-report.json
+
+      - name: DAST - OWASP ZAP baseline (passive) scan
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://localhost:5000
+          rules_file_name: dast/zap-baseline.conf
+          cmd_options: "-I"          # warnings are reported; FAIL-level rules block
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-baseline-report
+
+      - name: Runtime telemetry check (attack must appear in logs/metrics)
+        if: always()
+        run: |
+          curl -s "http://localhost:5000/api/v1/tickets/search?q=%27%20UNION%20SELECT%201--" > /dev/null || true
+          curl -s http://localhost:5000/metrics | grep 'helpdesk_security_attacks_total{attack_type="SQL_INJECTION_ATTEMPT"'
+          docker logs helpdesk-web 2>&1 | grep SECURITY_ATTACK_DETECTED | tail -3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: dast-report, path: dast-report.json }
+
+      - name: Publish approved image to GitHub Container Registry (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true   # registry permissions must not hide the security result
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          REF="ghcr.io/${OWNER}/secdesk:${{ github.sha }}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE" "$REF" && docker push "$REF"
+          echo "pushed $REF"
+
+  # ---------------------------------------------------------------------------
   kubernetes-audit:
-    name: "Stage 6: Kubernetes Manifest Audit"
-    needs: container-security
+    name: "8. Kubernetes manifest audit"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - run: pip install PyYAML==6.0.3
+      - run: python scripts/validate_k8s_manifests.py
 
-      - name: Validate Kubernetes Manifests
-        run: |
-          python scripts/validate_k8s_manifests.py
-
-  # ============================================================================
-  # Stage 7: DAST & Runtime Verification
-  # ============================================================================
-  dast-testing:
-    name: "Stage 7: Dynamic Security Testing (DAST)"
-    needs: container-security
+  # ---------------------------------------------------------------------------
+  kind-deploy:
+    name: "9. Deploy to kind + smoke test (non-blocking)"
+    needs: [image-build-scan-dast, kubernetes-audit]
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Dependencies
-        run: pip install -r requirements.txt
-
-      - name: Start Application in Background
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: { cluster_name: secdesk }
+      - name: Deploy (same script as on the laptop)
+        run: bash scripts/deploy_k8s.sh
+      - name: Smoke test through the NetworkPolicies + DAST against the cluster
         run: |
-          python run.py &
-          sleep 4
-
-      - name: Run Automated DAST Test Suite
-        run: |
-          python dast/run_dast.py --target http://localhost:5000
+          kubectl port-forward svc/helpdesk-web-service 5000:5000 -n helpdesk-prod &
+          sleep 5
+          curl -fsS http://localhost:5000/api/v1/health
+          pip install requests
+          python dast/run_dast.py --target http://localhost:5000 --output dast-k8s.json
+      - if: failure()
+        run: kubectl get all,netpol -n helpdesk-prod; kubectl describe pods -n helpdesk-prod | tail -60

@@ -3,26 +3,37 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _env_bool(name, default="false"):
+    return os.getenv(name, default).strip().lower() in ("true", "1", "yes")
+
+
 class Config:
-    """Base application configuration."""
-    # Security patch toggle (Milestone 7 before/after remediation demonstration)
-    SECURITY_PATCH_ENABLED = os.getenv("SECURITY_PATCH_ENABLED", "false").lower() in ("true", "1")
+    """Application configuration.
 
-    # Fictional secret key for session management (Intentionally hardcoded fallback for pipeline secret scanning demonstration)
-    if SECURITY_PATCH_ENABLED:
-        SECRET_KEY = os.getenv("SECRET_KEY", "prod-secure-randomly-injected-token-2026")
-        INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
-    else:
-        # Pre-remediation exposed fictional test keys
-        SECRET_KEY = os.getenv("SECRET_KEY", "fictional-helpdesk-session-secret-key-99881122")
-        INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "fictional_token_secops_live_test_7f8a9b0c1d2e")
+    Remediation of VULN-05 (hardcoded secrets): no secret has a default value in
+    source code. SECRET_KEY must be injected at runtime (.env for local dev,
+    Docker Compose env, or a Kubernetes Secret). create_app() refuses to start
+    without it (fail closed).
+    """
 
-    # Database configuration (supports SQLite locally or PostgreSQL in container/k8s)
+    SECRET_KEY = os.getenv("SECRET_KEY")
+    INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY")
+
+    # Database: PostgreSQL when DATABASE_URL is set (Compose / Kubernetes),
+    # otherwise a local SQLite file (developer workstation and unit tests).
+    DATABASE_URL = os.getenv("DATABASE_URL")
     DATABASE_PATH = os.getenv("DATABASE_PATH", str(BASE_DIR / "helpdesk.db"))
-    DATABASE_URL = os.getenv("DATABASE_URL", None)
 
-    # Application settings
-    APP_NAME = "SecDesk - TEK-UP HelpDesk"
-    DEBUG = os.getenv("FLASK_DEBUG", "True").lower() in ("true", "1")
-    HOST = os.getenv("HOST", "0.0.0.0")
-    PORT = int(os.getenv("PORT", 5000))
+    APP_NAME = os.getenv("APP_NAME", "SecDesk - TEK-UP HelpDesk")
+    # Remediation of VULN-04: debug mode is OFF unless explicitly enabled.
+    DEBUG = _env_bool("FLASK_DEBUG", "false")
+    HOST = os.getenv("HOST", "127.0.0.1")
+    PORT = int(os.getenv("PORT", "5000"))
+
+    # Session cookie hardening
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    # Set SESSION_COOKIE_SECURE=true when served over HTTPS (ingress / TLS).
+    SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", "false")
+    PERMANENT_SESSION_LIFETIME = 3600

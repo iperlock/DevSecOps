@@ -23,6 +23,14 @@ SECURITY_ATTACKS_TOTAL = Counter(
     ['attack_type', 'endpoint']
 )
 
+AUTH_FAILURES_TOTAL = Counter(
+    'helpdesk_auth_failures_total',
+    'Failed login attempts (brute-force / credential-stuffing signal)'
+)
+
+# Form fields whose values must never be logged, even as a payload sample
+SENSITIVE_FIELDS = {"password", "password_confirm", "secret", "token", "api_key"}
+
 # Structured JSON Logger for Security Events
 security_logger = logging.getLogger("secops.audit")
 security_logger.setLevel(logging.INFO)
@@ -51,6 +59,18 @@ def record_security_event(attack_type, details=None):
     }
     security_logger.info(json.dumps(event_payload))
 
+def record_auth_failure(username):
+    """Count a failed login and emit a structured event (never the password)."""
+    AUTH_FAILURES_TOTAL.inc()
+    security_logger.info(json.dumps({
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "event": "AUTH_FAILURE",
+        "username": username,
+        "client_ip": request.remote_addr,
+        "endpoint": request.path,
+    }))
+
+
 def check_offensive_patterns(req):
     """Inspect incoming HTTP requests for simulated attack patterns."""
     url = req.url.lower()
@@ -77,6 +97,8 @@ def check_offensive_patterns(req):
     # Check POST form data
     if req.method == 'POST':
         for key, val in req.form.items():
+            if key.lower() in SENSITIVE_FIELDS:
+                continue
             val_lower = str(val).lower()
             if any(k in val_lower for k in xss_keywords):
                 record_security_event(

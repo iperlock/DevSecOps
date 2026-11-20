@@ -1,0 +1,5 @@
+# Test / tooling dependencies (NOT shipped in the container image).
+-r requirements.txt
+pytest==9.2.0
+requests==2.34.2
+PyYAML==6.0.3

@@ -1,54 +1,59 @@
 # ==============================================================================
-# Gitleaks Configuration for SecDesk DevSecOps Pipeline
-# Compliance: Section 4.3 (Secret Scanning without leaking secret values)
+# Gitleaks configuration for SecDesk (Section 4.3 / 4.4)
+#   gitleaks git --config .gitleaks.toml --redact .   (history, used in CI)
+#   gitleaks dir --config .gitleaks.toml --redact .   (working tree)
+# Findings are always printed with --redact: secret values are never displayed.
+# Historical findings for secrets that were ROTATED are listed by fingerprint
+# in .gitleaksignore (see docs/secret_management_and_rotation.md).
 # ==============================================================================
-
-title = "SecDesk Gitleaks Security Rules"
+title = "SecDesk Gitleaks rules"
 
 [extend]
 useDefault = true
 
+# Rule 1: secret-like setting with a hardcoded fallback in code
+#   os.getenv("SECRET_KEY", "...")   /   os.environ.get("API_TOKEN", "...")
+[[rules]]
+id = "secdesk-hardcoded-secret-fallback"
+description = "Hardcoded fallback value for a secret-like environment variable"
+regex = '''(?i)os\.(?:getenv|environ\.get)\(\s*["'][A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD|PASSWD)[A-Z0-9_]*["']\s*,\s*["']([^"'\s]{8,})["']'''
+secretGroup = 1
+keywords = ["getenv", "environ.get"]
+
+# Rule 2: secret assigned in env files, YAML manifests (stringData / env) and compose
+#   SECRET_KEY=abc...   POSTGRES_PASSWORD: "abc..."   INTERNAL_API_KEY = 'abc...'
+[[rules]]
+id = "secdesk-secret-assignment"
+description = "Secret value assigned to a SECRET/KEY/TOKEN/PASSWORD setting"
+regex = '''(?i)\b(?:[A-Z0-9]+_)*(?:SECRET|API_KEY|TOKEN|PASSWORD|PASSWD)(?:_[A-Z0-9]+)*\s*[:=]\s*["']?([A-Za-z0-9_\-+/.=@#$!]{8,})["']?'''
+secretGroup = 1
+keywords = ["secret", "api_key", "token", "password", "passwd"]
+[rules.allowlist]
+regexes = ['''^\$''', '''CHANGE_ME''', '''REDACTED''', '''^<''', '''\*\*\*\*''', '''^secretKeyRef''', '''^os\.''', '''^request\.''', '''^session''', '''^secrets\.''']
+
+# Rule 3: secret hidden in a shell default  ${SECRET_KEY:-value}
+[[rules]]
+id = "secdesk-shell-default-secret"
+description = "Secret provided as a ${VAR:-default} fallback (compose / scripts)"
+regex = '''(?i)\$\{[A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD)[A-Z0-9_]*:-([^}\s]{8,})\}'''
+secretGroup = 1
+keywords = [":-"]
+
+# Rule 4: SecDesk internal API token format (organisation-specific prefix)
+[[rules]]
+id = "secdesk-internal-api-token"
+description = "SecDesk internal API token"
+regex = '''\b(fictional_token_[A-Za-z0-9_]{8,})'''
+secretGroup = 1
+keywords = ["fictional_token_"]
+
 [allowlist]
-description = "Global allowlists for non-secret references and mock hashes"
+description = "Binary deliverables, generated artefacts and explicit redaction markers"
+regexes = ['''REDACTED''']
 paths = [
-  '''^\.git''',
-  '''^tests/''',
-  '''^docs/''',
-  '''^extracted_specs\.txt$''',
-  '''^DevSecOps_Project_Specifications_EN\.pdf$''',
-  '''^Milestone_1_Deliverable_SecDesk\.pdf$'''
-]
-
-# Rule 1: Generic API Tokens & Secret Keys
-[[rules]]
-id = "secops-api-secret-key"
-description = "Detected Hardcoded Application Secret Key or API Token"
-regex = '''(?i)(secret_key|internal_api_key|api_token)\s*=\s*['"][a-zA-Z0-9_\-]{16,}['"]'''
-secretGroup = 0
-keywords = [
-  "secret_key",
-  "internal_api_key",
-  "api_token"
-]
-
-# Rule 2: Database Password Assignments
-[[rules]]
-id = "secops-database-password"
-description = "Detected Hardcoded Database Password in Manifest or Code"
-regex = '''(?i)(postgres_password|db_password)\s*=\s*['"][a-zA-Z0-9_\-]{8,}['"]'''
-secretGroup = 0
-keywords = [
-  "postgres_password",
-  "db_password"
-]
-
-# Rule 3: AWS Staging Access / Secret Keys
-[[rules]]
-id = "secops-aws-credentials"
-description = "Detected Exposed AWS Access Key ID"
-regex = '''(?i)(aws_access_key_id|aws_secret_access_key)\s*[:=]\s*['"][a-zA-Z0-9/+=]{16,}['"]'''
-secretGroup = 0
-keywords = [
-  "aws_access_key_id",
-  "aws_secret_access_key"
+  '''\.pdf$''',
+  '''\.png$''',
+  '''(^|/)\.gitleaksignore$''',
+  '''__pycache__/''',
+  '''(^|/)\.?venv/''',
 ]

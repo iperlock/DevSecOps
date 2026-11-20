@@ -27,6 +27,13 @@ def print_banner(target_url):
     print(f"           Target: {target_url}                                                  ")
     print(f"================================================================================{Colors.ENDC}\n")
 
+def login(target_url, username, password):
+    """Return a requests.Session authenticated as the given fictional user."""
+    session = requests.Session()
+    session.post(f"{target_url}/login", data={"username": username, "password": password}, timeout=5)
+    return session
+
+
 def probe_sql_injection(target_url):
     print(f"{Colors.BOLD}[*] DAST Test 1: Testing SQL Injection on Ticket Search...{Colors.ENDC}")
     endpoint = f"{target_url}/api/v1/tickets/search"
@@ -34,7 +41,8 @@ def probe_sql_injection(target_url):
     test_url = f"{endpoint}?q={quote(sqli_payload)}"
 
     try:
-        resp = requests.get(test_url, timeout=5)
+        # Authenticated as a normal user: the attack must fail even for insiders
+        resp = login(target_url, "alice", "AliceSecure#1").get(test_url, timeout=5)
         if resp.status_code == 200:
             data = resp.json()
             results = data.get("results", [])
@@ -48,7 +56,7 @@ def probe_sql_injection(target_url):
                     "status": "CONFIRMED_VULNERABLE",
                     "evidence": f"Payload returned user table records in response: {titles[:2]}"
                 }
-            elif data.get("security") == "parameterized_safe" or data.get("count") == 0:
+            elif data.get("count") == 0:
                 print(f"    {Colors.GREEN}[SECURE] SQL Injection neutralized. Parameterized query executed safely.{Colors.ENDC}")
                 return True, {"vuln_id": "VULN-01", "status": "REMEDIATED_SAFE"}
         print(f"    {Colors.GREEN}[SECURE] SQL Injection payload rejected or query failed safely.{Colors.ENDC}")
@@ -59,11 +67,9 @@ def probe_sql_injection(target_url):
 
 def probe_stored_xss(target_url):
     print(f"\n{Colors.BOLD}[*] DAST Test 2: Testing Stored Cross-Site Scripting (XSS)...{Colors.ENDC}")
-    session = requests.Session()
-    # 1. Login as user alice
-    login_url = f"{target_url}/login"
     try:
-        session.post(login_url, data={"username": "alice", "password": "AliceSecure#1"}, timeout=5)
+        # 1. Login as user alice (owner of ticket #1)
+        session = login(target_url, "alice", "AliceSecure#1")
 
         # 2. Inject XSS payload into comments
         xss_marker = "DYNAMIC_DAST_XSS_PAYLOAD_99"
@@ -92,25 +98,28 @@ def probe_stored_xss(target_url):
 
 def probe_idor_access_control(target_url):
     print(f"\n{Colors.BOLD}[*] DAST Test 3: Testing Insecure Direct Object Reference (IDOR)...{Colors.ENDC}")
-    endpoint = f"{target_url}/api/v1/tickets/1"
+    endpoint = f"{target_url}/api/v1/tickets/1"   # ticket #1 belongs to alice
     try:
-        # Request without any session cookies
-        resp = requests.get(endpoint, timeout=5)
-        if resp.status_code == 200:
-            data = resp.json()
-            if "ticket" in data and "10.240.12.88" in str(data):
-                print(f"    {Colors.FAIL}[VULNERABLE] IDOR confirmed! Unauthorized access to Ticket #1 disclosed sensitive VPN IP.{Colors.ENDC}")
+        anonymous = requests.get(endpoint, timeout=5)
+        # carol is a normal user who does NOT own ticket #1
+        other_user = login(target_url, "carol", "CarolQA#2026").get(endpoint, timeout=5)
+
+        for label, resp in (("anonymous client", anonymous), ("user carol", other_user)):
+            if resp.status_code == 200 and "10.240.12.88" in resp.text:
+                print(f"    {Colors.FAIL}[VULNERABLE] IDOR confirmed! {label} read alice's Ticket #1 (sensitive VPN IP disclosed).{Colors.ENDC}")
                 return False, {
                     "vuln_id": "VULN-03",
                     "name": "Broken Access Control / IDOR (OWASP A01)",
                     "status": "CONFIRMED_VULNERABLE",
-                    "evidence": "Endpoint returned full ticket object without authentication"
+                    "evidence": f"GET /api/v1/tickets/1 as {label} returned HTTP 200 with the ticket body"
                 }
-        elif resp.status_code in [401, 403]:
-            print(f"    {Colors.GREEN}[SECURE] IDOR neutralized. Endpoint enforces authentication and authorization ({resp.status_code}).{Colors.ENDC}")
+
+        if anonymous.status_code in (401, 403) and other_user.status_code in (401, 403, 404):
+            print(f"    {Colors.GREEN}[SECURE] IDOR neutralized. anonymous -> {anonymous.status_code}, non-owner -> {other_user.status_code}.{Colors.ENDC}")
             return True, {"vuln_id": "VULN-03", "status": "REMEDIATED_SAFE"}
 
-        return True, {"vuln_id": "VULN-03", "status": "UNKNOWN"}
+        print(f"    {Colors.WARNING}[INCONCLUSIVE] Unexpected responses: {anonymous.status_code} / {other_user.status_code}.{Colors.ENDC}")
+        return False, {"vuln_id": "VULN-03", "status": "INCONCLUSIVE"}
     except Exception as e:
         return False, {"vuln_id": "VULN-03", "status": "ERROR", "error": str(e)}
 
@@ -133,9 +142,26 @@ def probe_debug_misconfiguration(target_url):
             print(f"    {Colors.GREEN}[SECURE] Diagnostic endpoint restricted from unauthorized access ({resp.status_code}).{Colors.ENDC}")
             return True, {"vuln_id": "VULN-04", "status": "REMEDIATED_SAFE"}
 
-        return True, {"vuln_id": "VULN-04", "status": "REMEDIATED_SAFE"}
+        print(f"    {Colors.WARNING}[INCONCLUSIVE] Unexpected status {resp.status_code}.{Colors.ENDC}")
+        return False, {"vuln_id": "VULN-04", "status": "INCONCLUSIVE"}
     except Exception as e:
         return False, {"vuln_id": "VULN-04", "status": "ERROR", "error": str(e)}
+
+
+def probe_security_headers(target_url):
+    print(f"\n{Colors.BOLD}[*] DAST Test 5: Checking browser security headers (defence in depth)...{Colors.ENDC}")
+    required = ["Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options"]
+    try:
+        resp = requests.get(f"{target_url}/login", timeout=5)
+        missing = [h for h in required if h not in resp.headers]
+        if missing:
+            print(f"    {Colors.FAIL}[VULNERABLE] Missing headers: {', '.join(missing)}{Colors.ENDC}")
+            return False, {"vuln_id": "HARDEN-01", "name": "Missing security headers (OWASP A05)",
+                           "status": "CONFIRMED_VULNERABLE", "evidence": f"missing: {missing}"}
+        print(f"    {Colors.GREEN}[SECURE] CSP, X-Content-Type-Options and X-Frame-Options present.{Colors.ENDC}")
+        return True, {"vuln_id": "HARDEN-01", "status": "REMEDIATED_SAFE"}
+    except Exception as e:
+        return False, {"vuln_id": "HARDEN-01", "status": "ERROR", "error": str(e)}
 
 def main():
     parser = argparse.ArgumentParser(description="Automated DAST Scanner for SecDesk")
@@ -149,7 +175,8 @@ def main():
         probe_sql_injection,
         probe_stored_xss,
         probe_idor_access_control,
-        probe_debug_misconfiguration
+        probe_debug_misconfiguration,
+        probe_security_headers,
     ]
 
     report = {"target": args.target, "findings": []}

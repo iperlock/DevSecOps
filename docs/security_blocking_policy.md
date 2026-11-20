@@ -1,65 +1,58 @@
-# CI/CD Security Pipeline Blocking Policy & Gate Specification
-**Institution:** TEK-UP University — ING-5-SSIR DevSecOps  
-**Project:** SecDesk HelpDesk Platform  
-**Compliance Reference:** Section 4.3 & Deliverable Section 7
+# CI/CD Security Blocking Policy
+**Institution:** TEK-UP University - ING-5-SSIR DevSecOps
+**Project:** SecDesk HelpDesk Platform
+**Compliance reference:** Section 4.3 (a pipeline that genuinely blocks, with a written and justified policy)
 
 ---
 
-## 1. Executive Summary & Objective
+## 1. Objective
 
-In modern DevSecOps governance, automated security gates shift vulnerability detection left into the Continuous Integration workflow. A pipeline that only emits warnings without enforcing build termination is fundamentally flawed: known critical exposures will inevitably propagate to production.
-
-This policy defines the **hard blocking criteria** that automatically cause the CI/CD pipeline (`.gitlab-ci.yml` / GitHub Actions) to terminate with an exit code of `1`, halting deployment.
+A pipeline that only *warns* lets known-critical issues reach production. Every gate below terminates the
+pipeline with exit code `1`; no image is published and no deployment happens. The same tools and thresholds
+run in GitHub Actions (`.github/workflows/devsecops.yml`), GitLab CI (`.gitlab-ci.yml`) and locally
+(`python scripts/run_security_pipeline.py`).
 
 ```
-+---------------+     +--------------+     +---------------+     +---------------+
-| Secret Scan   | --> | SAST Scan    | --> | Dependency    | --> | Image Scan    |
-| (Gitleaks)    |     | (Semgrep)    |     | (Trivy FS)    |     | (Trivy Image) |
-+-------+-------+     +-------+------+     +-------+-------+     +-------+-------+
-        |                     |                    |                     |
-   [Any Secret]         [Critical/High]      [High/Critical]       [High/Critical]
-        |                     |                    |                     |
-        v                     v                    v                     v
-+--------------------------------------------------------------------------------+
-|                           PIPELINE EXECUTION BLOCKED (Exit 1)                  |
-+--------------------------------------------------------------------------------+
+tests -> secrets -> SAST -> dependencies -> image build -> image scan -> test deployment -> DAST -> (publish)
+ any      any       ERROR    HIGH/CRIT                     HIGH/CRIT                       confirmed exploit /
+ fail    finding                                                                           ZAP FAIL rule
 ```
 
----
+## 2. Gates and thresholds
 
-## 2. Gate-by-Gate Blocking Criteria Matrix
-
-| Pipeline Stage | Security Tool | Blocking Threshold | Rationale & Justification |
+| Stage | Tool | Blocks when | Justification |
 | :--- | :--- | :--- | :--- |
-| **Stage 1: Unit & Functional Tests** | `pytest` | **Any test failure (Exit code != 0)** | Ensures baseline application stability and business logic integrity before running expensive security scans. |
-| **Stage 2: Secret Scanning** | `Gitleaks` | **>= 1 Secret detected (Severity: Any)** | Zero-tolerance policy. Committed credentials (API tokens, private keys, database passwords) become permanent Git history artifacts and must never reach registry/production. Output masks sensitive values. |
-| **Stage 3: Static Application Security Testing (SAST)** | `Semgrep` | **>= 1 Finding of severity `ERROR` or `CRITICAL`** (e.g. CWE-89 SQLi, CWE-79 XSS) | Source code flaws directly introduce exploitable vulnerabilities. Unparameterized SQL or unescaped HTML must be rectified at authoring time. |
-| **Stage 4: Software Composition Analysis (SCA)** | `Trivy FS` | **>= 1 CVE of severity `HIGH` or `CRITICAL`** | Third-party packages represent 80%+ of an application's attack surface. Libraries with publicly known RCEs or auth bypasses must be updated. |
-| **Stage 5: Container Image Vulnerability Scan** | `Trivy Image` | **>= 1 OS package CVE of severity `HIGH` or `CRITICAL`** | Hardens the runtime environment against kernel/userland container breakouts. Requires minimal base image (Alpine/Distroless). |
-| **Stage 6: Dynamic Application Security Testing (DAST)** | `OWASP ZAP` / Python DAST | **>= 1 Confirmed Exploit (High/Critical)** | Validates that runtime defenses prevent active exploitation against live endpoints. |
+| 1. Tests | `pytest` (SQLite + PostgreSQL service) | any failing test | Functional and security-regression tests (one per vulnerability) must pass before scanning. |
+| 2. Secrets | Gitleaks 8.30.1, **full git history**, `--redact` | **any** finding | Zero tolerance: a committed credential is usable immediately and stays in every clone. Values are never printed. Historical, already-rotated findings are fingerprinted in `.gitleaksignore`. |
+| 3. SAST | Semgrep 1.186.0: `.semgrep.yml` + `p/owasp-top-ten` | any **ERROR**-severity finding | ERROR = exploitable pattern (SQL built from strings, the Jinja2 safe filter, `innerHTML`, secret fallbacks, `debug=True`). WARNING (heuristic IDOR rule) is reported but does not block, to avoid alert fatigue and rule bypassing. |
+| 4. Dependencies + config | Trivy fs (vuln, secret, misconfig) | any **HIGH/CRITICAL** with a released fix | Known-exploitable libraries and Dockerfile/Kubernetes misconfigurations. Unfixed CVEs (`ignore-unfixed`) cannot be remediated by the team; they are tracked in the report instead. |
+| 5. Image | Trivy image + hygiene checks | HIGH/CRITICAL with fix; image not UID 10001; `.git`, `.env`, tests or pip in the image | The runtime image is what is attacked; OS packages and bundled libraries are scanned. |
+| 6-7. Deploy + DAST | `dast/run_dast.py`, OWASP ZAP baseline | any **confirmed** exploit; any ZAP rule set to `FAIL` in `dast/zap-baseline.conf` | Proves the running container resists the attacks. ZAP warnings (`-I`) are reported only. |
+| 8. Kubernetes audit | `scripts/validate_k8s_manifests.py` | any failed control | Non-root, read-only rootfs, dropped capabilities, default-deny NetworkPolicy, **no secret values in manifests**. |
+| 9. kind deployment | `scripts/deploy_k8s.sh` on kind | *non-blocking* | Integration smoke test through the NetworkPolicies; marked non-blocking because it depends on the runner. |
 
----
+## 3. Why LOW/MEDIUM do not block
 
-## 3. Justification of Severity Thresholds
+1. Blocking on everything creates noise; developers then disable rules or add blanket suppressions.
+2. Low/medium findings are logged and must be fixed within 14 days (tracked in the issue tracker).
+3. Exceptions are explicit and reviewable: a fingerprint in `.gitleaksignore`, a justified `WARN` in
+   `zap-baseline.conf`, or a documented `# nosemgrep: <rule-id>` with a reason - never a silent bypass.
 
-### Why Low / Medium Vulnerabilities Are Informational:
-1. **Developer Fatigue & False Positives:** Blocking on every informational notice leads engineers to bypass or disable pipeline rules entirely.
-2. **Triaging SLA:** Medium findings are logged to the vulnerability report with a mandatory 14-day remediation SLA rather than immediately blocking hotfixes.
+## 4. Evidence that the pipeline blocks (same tools, both versions)
 
-### Why Secrets Have Zero Tolerance (Severity Any):
-Unlike code bugs that require network reachability and exploit chaining, an exposed API token or database password immediately grants unauthorized access regardless of network perimeter controls.
+| Check | `v1.0-vulnerable` | `main` | Evidence file |
+| :--- | :--- | :--- | :--- |
+| Semgrep (ERROR) | 7 findings, exit 1 | 0, exit 0 | `docs/evidence/semgrep_*` |
+| Gitleaks | 34 findings, exit 1 | 0, exit 0 | `docs/evidence/gitleaks_*` |
+| Trivy config (HIGH) | 1 (KSV-0014) | 0 | `docs/evidence/trivy_config_before_v1.0-vulnerable.txt` |
+| DAST probes | 5 confirmed, exit 1 | 0, exit 0 | `docs/evidence/dast_*` |
 
----
+Live demonstration: `python scripts/demo_inject.py secret plant` (or `sqli plant`) creates a prepared,
+fictional flaw; the local runner and the GitHub pipeline both fail; `... remove` fixes it and they pass again
+(see `docs/final_demonstration_guide.md`).
 
-## 4. Pipeline Execution Demonstration (Proof of Blocking)
+## 5. Limitations
 
-The pipeline is verified under two reproducible conditions:
-
-1. **Intentionally Injected Test Secret (`tests/demo_secret_leak.py`):**
-   * Action: Developer commits `INTERNAL_API_KEY = "fictional_token_secops_live_test_7f8a9b0c1d2e"`.
-   * Result: **Gitleaks halts pipeline at Stage 2 with Exit Code 1**. No image is built; no Kubernetes deployment occurs.
-2. **Pre-Remediation SQL Injection (`app/routes/api.py`):**
-   * Action: F-string SQL query is analyzed by Semgrep.
-   * Result: **Semgrep halts pipeline at Stage 3 with Exit Code 1 (rule `secops-sqli-string-concatenation`)**.
-3. **Remediated State (`SECURITY_PATCH_ENABLED=true`):**
-   * Parameterized queries and masked configuration pass all gates; pipeline completes successfully (Exit Code 0).
+A green pipeline does **not** prove the application is secure. Pattern-based SAST misses business-logic flaws;
+SCA only knows published CVEs; secret scanners miss low-entropy or split secrets; our DAST probes cover known
+cases and ZAP baseline is passive. Manual review and threat modelling remain necessary.

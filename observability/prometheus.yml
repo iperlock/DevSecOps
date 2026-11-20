@@ -9,8 +9,6 @@ scrape_configs:
   - job_name: "helpdesk-backend"
     metrics_path: "/metrics"
     static_configs:
-      - targets: ["helpdesk-web:5000", "localhost:5000"]
+      - targets: ["helpdesk-web:5000"]   # Compose service name; in k8s: helpdesk-web-service.helpdesk-prod:5000
         labels:
           app: "helpdesk"
-          env: "production"
-          namespace: "helpdesk-prod"

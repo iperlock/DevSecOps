@@ -1,0 +1,47 @@
+# ==============================================================================
+# Gitleaks ignore list - HISTORICAL findings only (fingerprints, no secret values).
+#
+# These fictional test secrets were committed before remediation (tag
+# v1.0-vulnerable, VULN-05). They were first REVOKED/REPLACED - every runtime
+# secret is now generated per environment (scripts/generate_env.py,
+# scripts/deploy_k8s.*) and the old values are accepted nowhere - and then
+# CLEANED from the current tree. Rewriting public history is optional; see
+# docs/secret_management_and_rotation.md. Any NEW finding still fails the pipeline.
+# ==============================================================================
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:.env.example:secdesk-internal-api-token:17
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:.env.example:secdesk-secret-assignment:16
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:.env.example:secdesk-secret-assignment:17
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:.env.example:secdesk-secret-assignment:28
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:app/config.py:secdesk-hardcoded-secret-fallback:13
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:app/config.py:secdesk-hardcoded-secret-fallback:17
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:app/config.py:secdesk-hardcoded-secret-fallback:18
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:app/config.py:secdesk-internal-api-token:18
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-internal-api-token:20
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-secret-assignment:19
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-secret-assignment:20
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-secret-assignment:22
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-secret-assignment:52
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-shell-default-secret:19
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-shell-default-secret:20
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-shell-default-secret:22
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docker-compose.yml:secdesk-shell-default-secret:52
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/final_demonstration_guide.md:secdesk-secret-assignment:69
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/secret_management_and_rotation.md:secdesk-internal-api-token:24
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/secret_management_and_rotation.md:secdesk-internal-api-token:48
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/secret_management_and_rotation.md:secdesk-internal-api-token:82
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/secret_management_and_rotation.md:secdesk-secret-assignment:24
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/security_blocking_policy.md:secdesk-internal-api-token:59
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:docs/security_blocking_policy.md:secdesk-secret-assignment:59
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:k8s/01-secret.yaml:secdesk-internal-api-token:14
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:k8s/01-secret.yaml:secdesk-secret-assignment:13
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:k8s/01-secret.yaml:secdesk-secret-assignment:14
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:k8s/01-secret.yaml:secdesk-secret-assignment:17
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:scripts/run_security_pipeline.py:secdesk-secret-assignment:64
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:scripts/run_security_pipeline.py:secdesk-secret-assignment:78
+44a2cc8b10f3fd3364fccd53edc6759117d81ef1:tests/test_remediation.py:secdesk-secret-assignment:12
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:app/config.py:secdesk-hardcoded-secret-fallback:12
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:app/config.py:secdesk-hardcoded-secret-fallback:9
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:app/config.py:secdesk-internal-api-token:12
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:docs/vulnerability_catalog.md:secdesk-hardcoded-secret-fallback:100
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:docs/vulnerability_catalog.md:secdesk-hardcoded-secret-fallback:101
+d7b93139032258d1a6a3a616a9acb0731a0f7cb1:docs/vulnerability_catalog.md:secdesk-internal-api-token:101

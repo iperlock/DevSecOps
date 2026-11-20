@@ -1,34 +1,21 @@
-# ==============================================================================
-# Trivy Scanner Configuration for SecDesk DevSecOps Pipeline
-# Compliance: Section 4.3 (Dependency SCA and Container Image Scanning)
-# ==============================================================================
-
-# Global scan settings
+# Trivy configuration (Section 4.3) - used by `trivy fs` in CI and locally
 format: table
 exit-code: 1
 severity:
   - HIGH
   - CRITICAL
-
-# Ignore unpatched/wontfix issues to prevent blocking on upstream noise
-ignore-unfixed: false
-
-# Cache settings
-cache:
-  dir: /tmp/.trivy-cache
-
-# Vulnerability database settings
+# Findings with no released fix cannot be remediated by the team; they are
+# tracked in the security report instead of blocking every build.
+ignore-unfixed: true
 db:
   no-progress: true
-
-# Filesystem scan settings
 scan:
   scanners:
-    - vuln
-    - secret
-    - misconfig
+    - vuln        # requirements*.txt (pinned versions)
+    - secret      # second opinion next to Gitleaks
+    - misconfig   # Dockerfile + Kubernetes manifests
   skip-dirs:
     - .git
     - .pytest_cache
-    - tests
-    - docs
+    - .venv
+    - venv

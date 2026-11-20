@@ -1,0 +1,37 @@
+# Gitleaks working tree (values redacted) - BEFORE: git tag v1.0-vulnerable
+exit code: 1 (1 = leaks found, pipeline blocked)
+34 findings
+  secdesk-secret-assignment            docs/final_demonstration_guide.md:69  secret=REDACTED
+  secdesk-secret-assignment            tests/test_remediation.py:12  secret=REDACTED
+  secdesk-internal-api-token           app/config.py:18  secret=REDACTED
+  secdesk-hardcoded-secret-fallback    app/config.py:13  secret=REDACTED
+  secdesk-hardcoded-secret-fallback    app/config.py:17  secret=REDACTED
+  secdesk-hardcoded-secret-fallback    app/config.py:18  secret=REDACTED
+  secdesk-secret-assignment            scripts/run_security_pipeline.py:64  secret=REDACTED
+  secdesk-secret-assignment            scripts/run_security_pipeline.py:78  secret=REDACTED
+  secdesk-internal-api-token           docker-compose.yml:20  secret=REDACTED
+  secdesk-shell-default-secret         docker-compose.yml:19  secret=REDACTED
+  secdesk-shell-default-secret         docker-compose.yml:20  secret=REDACTED
+  secdesk-shell-default-secret         docker-compose.yml:22  secret=REDACTED
+  secdesk-shell-default-secret         docker-compose.yml:52  secret=REDACTED
+  secdesk-secret-assignment            docker-compose.yml:19  secret=REDACTED
+  secdesk-secret-assignment            docker-compose.yml:20  secret=REDACTED
+  secdesk-secret-assignment            docker-compose.yml:22  secret=REDACTED
+  secdesk-secret-assignment            docker-compose.yml:52  secret=REDACTED
+  secdesk-secret-assignment            docs/security_blocking_policy.md:59  secret=REDACTED
+  secdesk-internal-api-token           docs/security_blocking_policy.md:59  secret=REDACTED
+  secdesk-hardcoded-secret-fallback    docs/vulnerability_catalog.md:100  secret=REDACTED
+  secdesk-hardcoded-secret-fallback    docs/vulnerability_catalog.md:101  secret=REDACTED
+  secdesk-internal-api-token           docs/vulnerability_catalog.md:101  secret=REDACTED
+  secdesk-secret-assignment            docs/secret_management_and_rotation.md:24  secret=REDACTED
+  secdesk-internal-api-token           docs/secret_management_and_rotation.md:24  secret=REDACTED
+  secdesk-internal-api-token           docs/secret_management_and_rotation.md:48  secret=REDACTED
+  secdesk-internal-api-token           docs/secret_management_and_rotation.md:82  secret=REDACTED
+  secdesk-secret-assignment            .env.example:16  secret=REDACTED
+  secdesk-secret-assignment            .env.example:17  secret=REDACTED
+  secdesk-secret-assignment            .env.example:28  secret=REDACTED
+  secdesk-internal-api-token           .env.example:17  secret=REDACTED
+  secdesk-secret-assignment            k8s/01-secret.yaml:13  secret=REDACTED
+  secdesk-secret-assignment            k8s/01-secret.yaml:14  secret=REDACTED
+  secdesk-secret-assignment            k8s/01-secret.yaml:17  secret=REDACTED
+  secdesk-internal-api-token           k8s/01-secret.yaml:14  secret=REDACTED

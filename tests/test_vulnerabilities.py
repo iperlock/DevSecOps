@@ -1,78 +1,90 @@
+"""Regression tests for the five documented vulnerabilities (VULN-01..05).
+
+The *vulnerable* behaviour (exploit succeeds) is preserved and demonstrable on
+git tag `v1.0-vulnerable`; on main every one of these attacks must fail.
+"""
+import json
+from pathlib import Path
+
 import pytest
+
 from app import create_app
 from app.config import Config
-import tempfile
-import os
-import json
+from tests.conftest import login
 
-class TestConfig(Config):
-    TESTING = True
-    DEBUG = True
+REPO = Path(__file__).resolve().parent.parent
+SQLI = "' UNION SELECT id, username, email, role, department, password_hash FROM users--"
 
-@pytest.fixture
-def client():
-    db_fd, db_path = tempfile.mkstemp()
-    TestConfig.DATABASE_PATH = db_path
-    app = create_app(TestConfig)
 
-    with app.test_client() as client:
-        yield client
-
-    os.close(db_fd)
-    if os.path.exists(db_path):
-        os.unlink(db_path)
-
-def test_vuln01_sql_injection(client):
-    """
-    VULN-01 (OWASP A03:2021 Injection):
-    Verify that SQL injection payload can be executed via the search endpoint.
-    Payload: ' UNION SELECT id, username, email, role, department, password_hash FROM users--
-    """
-    sqli_payload = "' UNION SELECT id, username, email, role, department, password_hash FROM users--"
-    resp = client.get(f'/api/v1/tickets/search?q={sqli_payload}')
+def test_vuln01_sql_injection_blocked(client):
+    login(client, "alice", "AliceSecure#1")
+    resp = client.get("/api/v1/tickets/search", query_string={"q": SQLI})
     assert resp.status_code == 200
     data = json.loads(resp.data)
-    # Verify user data was extracted via UNION injection
-    titles = [item['title'] for item in data['results']]
-    assert "admin" in titles or "alice" in titles
+    titles = [r["title"] for r in data["results"]]
+    assert "admin" not in titles and "alice" not in titles
+    assert data["count"] == 0
+    dumped = json.dumps(data["results"])
+    assert "pbkdf2" not in dumped and "scrypt" not in dumped   # no password hashes extracted
 
-def test_vuln02_stored_xss(client):
-    """
-    VULN-02 (OWASP A03:2021 Injection - Stored Script):
-    Verify that an unescaped JavaScript payload submitted in a comment is stored
-    and rendered literally with | safe in the HTML response.
-    """
-    client.post('/login', data={'username': 'alice', 'password': 'AliceSecure#1'}, follow_redirects=True)
 
-    xss_payload = "<script>alert('VULNERABLE_STORED_XSS_DEMO');</script>"
-    comment_resp = client.post('/tickets/1/comment', data={'comment': xss_payload}, follow_redirects=True)
-    assert comment_resp.status_code == 200
-    # Payload must be rendered raw without escaping
-    assert b"<script>alert('VULNERABLE_STORED_XSS_DEMO');</script>" in comment_resp.data
-
-def test_vuln03_idor_broken_access_control(client):
-    """
-    VULN-03 (OWASP A01:2021 Broken Access Control - IDOR):
-    Verify that an unauthenticated or unauthorized client can directly query another user's sensitive ticket.
-    Ticket #1 belongs to user Alice; Carol or public client accesses it directly via API.
-    """
-    # Query ticket #1 directly without session authentication
-    resp = client.get('/api/v1/tickets/1')
+def test_vuln01_sql_errors_not_leaked(client):
+    login(client, "alice", "AliceSecure#1")
+    resp = client.get("/api/v1/tickets/search", query_string={"q": "'"})
     assert resp.status_code == 200
-    data = json.loads(resp.data)
-    assert 'ticket' in data
-    assert data['ticket']['id'] == 1
-    # Verify sensitive VPN IP address is exposed
-    assert "10.240.12.88" in data['ticket']['description']
+    assert b"executed_query" not in resp.data and b"syntax" not in resp.data.lower()
 
-def test_vuln04_security_misconfiguration_debug_endpoint(client):
-    """
-    VULN-04 (OWASP A05:2021 Security Misconfiguration):
-    Verify that the unauthenticated diagnostic debug endpoint exposes internal configuration and keys.
-    """
-    resp = client.get('/api/v1/system/debug')
+
+def test_vuln02_stored_xss_escaped(client):
+    login(client, "alice", "AliceSecure#1")
+    payload = "<script>alert('XSS_REGRESSION');</script>"
+    resp = client.post("/tickets/1/comment", data={"comment": payload}, follow_redirects=True)
     assert resp.status_code == 200
-    data = json.loads(resp.data)
-    assert "internal_api_key" in data
-    assert "database_path" in data
-    assert data["debug_mode"] is True
+    assert payload.encode() not in resp.data
+    assert b"&lt;script&gt;" in resp.data
+
+
+def test_vuln02_template_has_no_safe_filter():
+    for tpl in (REPO / "app" / "templates").glob("*.html"):
+        assert "| safe" not in tpl.read_text(encoding="utf-8"), f"| safe found in {tpl.name}"
+
+
+def test_vuln03_idor_api_requires_auth_and_ownership(client):
+    assert client.get("/api/v1/tickets/1").status_code == 401
+    login(client, "carol", "CarolQA#2026")          # ticket #1 belongs to alice
+    assert client.get("/api/v1/tickets/1").status_code == 403
+
+
+def test_vuln03_idor_html_view_and_comment(client):
+    login(client, "carol", "CarolQA#2026")
+    assert client.get("/tickets/1").status_code == 403
+    assert client.post("/tickets/1/comment", data={"comment": "hi"}).status_code == 403
+
+
+def test_vuln03_owner_and_admin_still_allowed(client):
+    login(client, "alice", "AliceSecure#1")
+    assert client.get("/api/v1/tickets/1").status_code == 200
+    client.get("/logout")
+    login(client, "admin", "AdminPass2026!")
+    assert client.get("/api/v1/tickets/1").status_code == 200
+
+
+def test_vuln04_debug_endpoint_restricted(client):
+    assert client.get("/api/v1/system/debug").status_code == 403
+    login(client, "admin", "AdminPass2026!")
+    data = json.loads(client.get("/api/v1/system/debug").data)
+    for leaked in ("internal_api_key", "secret_key_preview", "environment_variables", "database_path"):
+        assert leaked not in data
+
+
+def test_vuln05_no_hardcoded_secret_fallbacks():
+    source = (REPO / "app" / "config.py").read_text(encoding="utf-8")
+    assert "fictional" not in source.lower()
+    assert 'os.getenv("SECRET_KEY")' in source
+
+
+def test_vuln05_app_refuses_to_start_without_secret_key(tmp_path):
+    cfg = type("NoSecret", (Config,), {"TESTING": False, "SECRET_KEY": None, "DATABASE_URL": None,
+                                        "DATABASE_PATH": str(tmp_path / "x.db")})
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        create_app(cfg)

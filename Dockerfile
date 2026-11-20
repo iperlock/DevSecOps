@@ -1,77 +1,48 @@
 # ==============================================================================
-# Multi-Stage Hardened Dockerfile for SecDesk HelpDesk Platform
-# Compliance: Section 4.1 (Minimal base, non-privileged user, no embedded secrets)
+# Multi-stage hardened image for SecDesk (Section 4.1)
+#   - minimal Alpine base, build toolchain only in the builder stage
+#   - runs as unprivileged UID/GID 10001, no pip/setuptools in the runtime
+#   - no secrets, no .git, no tests/docs (see .dockerignore)
 # ==============================================================================
 
-# ------------------------------------------------------------------------------
-# Stage 1: Dependency Builder
-# ------------------------------------------------------------------------------
-FROM python:3.11-alpine AS builder
+# ---- Stage 1: dependency builder ---------------------------------------------
+FROM python:3.12-alpine AS builder
 
 WORKDIR /build
-
-# Install build dependencies for C-extensions (psycopg2, cryptography)
-RUN apk update && apk add --no-cache \
-    gcc \
-    musl-dev \
-    libpq-dev \
-    libffi-dev \
-    build-base
-
+RUN apk add --no-cache gcc musl-dev libpq-dev libffi-dev
 COPY requirements.txt .
-
-# Install dependencies into isolated local prefix
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-# ------------------------------------------------------------------------------
-# Stage 2: Hardened Runtime Container
-# ------------------------------------------------------------------------------
-FROM python:3.11-alpine
+# ---- Stage 2: runtime -------------------------------------------------------
+FROM python:3.12-alpine
 
-# Security: Prevent writing bytecode and buffer stdout/stderr
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
-    PORT=5000 \
-    FLASK_ENV=production \
-    SECURITY_PATCH_ENABLED=false
+    PORT=5000
 
-# Install minimal runtime libraries (libpq for postgres, curl for container healthcheck)
-RUN apk update && apk add --no-cache \
-    libpq \
-    curl \
-    && rm -rf /var/cache/apk/*
+# Runtime libs only (libpq for PostgreSQL, curl for the healthcheck); upgrade
+# OS packages to pick up security fixes; remove pip (not needed at runtime).
+RUN apk upgrade --no-cache && \
+    apk add --no-cache libpq curl && \
+    python -m pip uninstall -y pip && \
+    addgroup -g 10001 -S secops && \
+    adduser -u 10001 -S -G secops -H -h /nonexistent -s /sbin/nologin appuser
 
-# Create dedicated unprivileged group and user (UID 10001, GID 10001)
-RUN addgroup -g 10001 -S secops && \
-    adduser -u 10001 -S appuser -G secops -h /home/appuser
-
-# Setup application directory
 WORKDIR /app
-
-# Copy installed dependencies from builder stage
 COPY --from=builder /install /usr/local
+# Code is owned by root and read-only for the app user (cannot be modified at runtime)
+COPY --chown=root:root --chmod=0755 app /app/app
+COPY --chown=root:root --chmod=0644 run.py /app/run.py
 
-# Copy application source code
-COPY --chown=appuser:secops app /app/app
-COPY --chown=appuser:secops run.py /app/run.py
-COPY --chown=appuser:secops pytest.ini /app/pytest.ini
-
-# Create instance and temporary directories with strict permissions for non-root user
-RUN mkdir -p /app/instance /tmp/helpdesk && \
-    chown -R appuser:secops /app /tmp/helpdesk && \
-    chmod 750 /app && \
-    chmod 770 /app/instance /tmp/helpdesk
-
-# Switch to non-privileged user
 USER 10001:10001
-
-# Expose internal service port
 EXPOSE 5000
 
-# Container liveness health check
-HEALTHCHECK --interval=20s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:5000/api/v1/health || exit 1
+HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://localhost:5000/api/v1/health || exit 1
 
-# Production WSGI application server
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "2", "--access-logfile", "-", "--error-logfile", "-", "run:app"]
+# One worker per container: Prometheus counters live in-process, so /metrics
+# always reflects every request (scale out with replicas, not workers).
+# --worker-tmp-dir /tmp works with a read-only root filesystem (tmpfs/emptyDir)
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", \
+     "--worker-tmp-dir", "/tmp", "--timeout", "60", "--access-logfile", "-", "--error-logfile", "-", "run:app"]

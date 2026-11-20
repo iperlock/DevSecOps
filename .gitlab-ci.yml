@@ -17,7 +17,6 @@ stages:
 variables:
   DOCKER_IMAGE_NAME: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  SECURITY_PATCH_ENABLED: "false"
 
 cache:
   paths:
@@ -28,11 +27,11 @@ cache:
 # ------------------------------------------------------------------------------
 build_job:
   stage: build
-  image: python:3.11-alpine
+  image: python:3.12-alpine
   before_script:
     - apk add --no-cache gcc musl-dev libpq-dev
   script:
-    - python -m compileall app/
+    - python -m compileall -q app/
     - echo "Application syntax validation successful."
 
 # ------------------------------------------------------------------------------
@@ -40,10 +39,10 @@ build_job:
 # ------------------------------------------------------------------------------
 unit_tests:
   stage: test
-  image: python:3.11-alpine
+  image: python:3.12-alpine
   before_script:
     - apk add --no-cache gcc musl-dev libpq-dev
-    - pip install -r requirements.txt
+    - pip install -r requirements-dev.txt
   script:
     - python -m pytest -v --junitxml=report.xml
   artifacts:
@@ -56,11 +55,13 @@ unit_tests:
 # ------------------------------------------------------------------------------
 gitleaks_scan:
   stage: secrets
+  variables:
+    GIT_DEPTH: 0
   image:
-    name: zricethezav/gitleaks:latest
+    name: zricethezav/gitleaks:v8.30.1
     entrypoint: [""]
   script:
-    - gitleaks detect --source . --config .gitleaks.toml --verbose --redact
+    - gitleaks git --config .gitleaks.toml --redact --verbose .
   allow_failure: false
 
 # ------------------------------------------------------------------------------
@@ -68,9 +69,10 @@ gitleaks_scan:
 # ------------------------------------------------------------------------------
 semgrep_sast:
   stage: sast
-  image: semgrep/semgrep:latest
+  image: python:3.12-slim
   script:
-    - semgrep scan --config .semgrep.yml --config p/owasp-top-ten --error --exclude=tests/
+    - pip install semgrep==1.186.0
+    - semgrep scan --metrics=off --config .semgrep.yml --config p/owasp-top-ten --severity ERROR --error app dast scripts run.py
   allow_failure: false
 
 # ------------------------------------------------------------------------------
@@ -79,7 +81,7 @@ semgrep_sast:
 trivy_dependency_scan:
   stage: dependencies
   image:
-    name: aquasec/trivy:latest
+    name: aquasec/trivy:0.76.2
     entrypoint: [""]
   script:
     - trivy fs --config trivy.yaml --exit-code 1 --severity HIGH,CRITICAL .
@@ -107,21 +109,22 @@ docker_build:
 trivy_image_scan:
   stage: image_scan
   image:
-    name: aquasec/trivy:latest
+    name: aquasec/trivy:0.76.2
     entrypoint: [""]
   dependencies:
     - docker_build
   script:
-    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL
+    - trivy image --input image.tar --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL
 
 # ------------------------------------------------------------------------------
 # Stage 8: Local Kubernetes Deployment Verification
 # ------------------------------------------------------------------------------
-k8s_deploy_check:
+k8s_manifest_audit:
   stage: deploy
-  image: bitnami/kubectl:latest
+  image: python:3.12-alpine
   script:
-    - kubectl apply --dry-run=client -f k8s/
+    - pip install PyYAML==6.0.3
+    - python scripts/validate_k8s_manifests.py
   only:
     - main
 
@@ -130,10 +133,14 @@ k8s_deploy_check:
 # ------------------------------------------------------------------------------
 dast_scan:
   stage: dast
-  image: python:3.11-alpine
+  image: python:3.12-alpine
+  variables:
+    FLASK_DEBUG: "false"
   before_script:
-    - pip install -r requirements.txt
+    - pip install -r requirements-dev.txt
   script:
+    # Ephemeral test instance owned by the team (SQLite, random key)
+    - export SECRET_KEY="$(python -c 'import secrets;print(secrets.token_hex(32))')"
     - python run.py &
     - sleep 5
-    - python dast/run_dast.py --target http://localhost:5000
+    - python dast/run_dast.py --target http://127.0.0.1:5000

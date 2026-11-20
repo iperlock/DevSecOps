@@ -1,219 +1,120 @@
-# SecDesk - Enterprise DevSecOps HelpDesk Platform
-**Class:** ING-5-J-SSIRE-A &bull; **Authors:** Chams Bach Chaouch &bull; Oussema Bach Chaouch &bull; **Institution:** TEK-UP UNIVERSITY &bull; **Academic Year:** 2025/2026  
-**Repository:** [https://github.com/iperlock/DevSecOps](https://github.com/iperlock/DevSecOps)  
-**Deliverable Status:** ALL MILESTONES (1 THROUGH FINAL) COMPLETED & VERIFIED
+# SecDesk - DevSecOps HelpDesk Platform
+**Class:** ING-5-J-SSIRE-A - **Authors:** Chams Bach Chaouch, Oussema Bach Chaouch - **TEK-UP University** - 2025/2026
+**Repository:** https://github.com/iperlock/DevSecOps
+
+SecDesk is an IT helpdesk (tickets, comments, admin triage) built with a **real attack surface** and then secured
+across the whole lifecycle: *write -> build -> test -> deliver -> deploy -> observe*.
+
+| Version | What it is |
+| :--- | :--- |
+| git tag **`v1.0-vulnerable`** | the deliberately vulnerable baseline (VULN-01..05) - kept as before-remediation evidence |
+| branch **`main`** | the remediated application, hardened container, blocking pipeline, Kubernetes deployment |
 
 ---
 
-## 1. Project Overview & Architecture
+## Architecture
 
-**SecDesk** is an enterprise IT HelpDesk and incident triage web platform designed and hardened under strict DevSecOps governance following the complete lifecycle:  
-$$\text{Write} \longrightarrow \text{Build} \longrightarrow \text{Test} \longrightarrow \text{Deliver} \longrightarrow \text{Deploy} \longrightarrow \text{Observe}$$
+```
+Developer -> GitHub repo -> GitHub Actions: tests (SQLite+PostgreSQL) -> Gitleaks -> Semgrep -> Trivy fs
+          -> image build -> Trivy image -> test deployment -> DAST (probes + OWASP ZAP) -> manifest audit
+          -> ghcr.io (only if every gate passed) -> Kubernetes (kind / minikube / Docker Desktop)
 
-### Core Platform Capabilities
-- **Multi-tier Role-Based Access Control (RBAC):** Granular separation between standard `End-User` (Alice, Bob, Carol) and `Admin` IT supervisors.
-- **Relational Storage:** Dual-engine support for SQLite (local dev) and PostgreSQL 16 (container / Kubernetes orchestration).
-- **Deliberate Security Surface:** 5 intentional, documented security flaws across 4 OWASP Top 10 categories to prove automated pipeline blocking and DAST detection.
-- **Multi-Stage Container Hardening:** Minimal Alpine base image executing as unprivileged user `appuser:secops` (`UID 10001`, `GID 10001`).
-- **Automated CI/CD Pipeline:** GitLab CI (`.gitlab-ci.yml`) and GitHub Actions (`devsecops.yml`) enforcing hard blocking security gates (Gitleaks, Semgrep SAST, Trivy SCA, Trivy Image).
-- **Zero-Trust Kubernetes Deployment:** Isolated namespace `helpdesk-prod`, restrictive `securityContext` (`readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`), and default-deny `NetworkPolicy`.
-- **Runtime Observability & Telemetry:** Prometheus (`/metrics`), Grafana Loki structured JSON logs, and a 5-phase Incident Response Runbook (*Detect &rarr; Contain &rarr; Eradicate &rarr; Restore &rarr; Learn*).
+Kubernetes namespace helpdesk-prod (PodSecurity "restricted", default-deny NetworkPolicy)
+  Service :5000 -> helpdesk-web x2 (gunicorn, UID 10001, read-only rootfs) --5432--> helpdesk-db (PostgreSQL 16, no egress)
+  /metrics -> Prometheus -> alert rules -> Grafana          JSON security events -> stdout (kubectl logs / Loki)
+```
+Full diagram: [`DevSecOps_HelpDesk_Architecture_Diagram.pdf`](DevSecOps_HelpDesk_Architecture_Diagram.pdf).
 
----
+## Requirements coverage
 
-## 2. Milestone Progress & Verification Matrix
+| Requirement (spec section) | Where | Verified by |
+| :--- | :--- | :--- |
+| Backend, DB, 2 roles, fictional sensitive data (3, 4.1) | `app/`, PostgreSQL / SQLite | `tests/` (39 tests) |
+| Multi-stage, minimal, non-root image, no secrets/.git (4.1) | `Dockerfile`, allowlist `.dockerignore` | CI image hygiene step, `tests/test_container_security.py` |
+| >= 4 vulnerabilities, 3+ categories, STRIDE (4.2) | `docs/vulnerability_catalog.md`, `docs/threat_model_stride.md` | tag `v1.0-vulnerable`, `docs/evidence/` |
+| Blocking pipeline + written policy (4.3) | `.github/workflows/devsecops.yml`, `.gitlab-ci.yml`, `docs/security_blocking_policy.md` | `scripts/demo_inject.py` + red/green runs |
+| Secret management + rotation order (4.4) | `scripts/generate_env.py`, `scripts/deploy_k8s.*`, `docs/secret_management_and_rotation.md` | Gitleaks 34 -> 0 findings |
+| Hardened Kubernetes, default-deny, no plaintext secrets (4.5) | `k8s/` (+ Kyverno bonus) | `scripts/validate_k8s_manifests.py`, Trivy config, kind job |
+| DAST: 2+ vulns confirmed, fixed, retested (4.6) | `dast/run_dast.py`, `dast/zap-baseline.conf` | 5 confirmed on the tag, 0 on main |
+| Attack visible in telemetry + response plan (4.7) | `app/metrics.py`, `observability/`, `docs/incident_response_plan.md` | `docs/evidence/runtime_detection_main.txt` |
 
-| Milestone | Expected Result (Specifications Section 6) | Status | Verification Evidence / Command |
-| :--- | :--- | :---: | :--- |
-| **1 - Theme** | Team, approved theme, initial reference architecture | **PASSED** | Completed Appendix A & [Architecture Diagram](DevSecOps_HelpDesk_Architecture_Diagram.pdf) |
-| **2 - Application** | Working application and Git repository | **PASSED** | Fully functional Flask app, RBAC, fictional data & 11 pytest cases |
-| **3 - Container** | Multi-stage Dockerfile and Docker Compose | **PASSED** | `Dockerfile` (Alpine, non-root UID 10001) & `docker-compose.yml` |
-| **4 - CI/CD** | Build, tests, and first security check (Secrets/SAST) | **PASSED** | Pipeline configured with Gitleaks and Semgrep; blocking policy documented |
-| **5 - Security** | SAST, secrets, dependencies, and image scanning | **PASSED** | Semgrep, Gitleaks, Trivy FS, and Trivy Image; `scripts/run_security_pipeline.py` |
-| **6 - Kubernetes** | Deployment, securityContext, and NetworkPolicy | **PASSED** | `k8s/` manifests (non-root, read-only rootfs, default-deny netpol, Kyverno) |
-| **7 - DAST & Logs** | Two dynamic tests and one runtime detection | **PASSED** | `dast/run_dast.py` confirms SQLi/XSS before and safe after; Prometheus `/metrics` |
-| **Final** | Security Report, repo, slides, and demonstration | **PASSED** | 8-Page PDF Report, Slide Deck Outline, and 8-Step Demo Guide |
+## Quick start
 
----
-
-## 3. Pre-Seeded Fictional Credentials
-
-The application initializes with realistic enterprise support incidents and credentials:
-
-| Role | Username | Email | Password | Department | Permissions |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Admin** | `admin` | `admin@tekup.tn` | `AdminPass2026!` | Cybersecurity & IT Ops | Global triage queue, status transitions, audit log inspection, user roster. |
-| **User** | `alice` | `alice.smith@tekup.tn` | `AliceSecure#1` | Software Engineering | Standard ticket submission and personal ticket browsing. |
-| **User** | `bob` | `bob.martin@tekup.tn` | `BobSupport$2` | DevOps & Cloud | Infrastructure ticket submission. |
-| **User** | `carol` | `carol.dev@tekup.tn` | `CarolQA#2026` | Quality Assurance | QA support requests. |
-
----
-
-## 4. Quick Start & Execution
-
-### Local Development
+**Local (SQLite)**
 ```bash
-# 1. Clone repository
-git clone https://github.com/iperlock/DevSecOps.git
-cd DevSecOps
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Launch application server
-python run.py
-# Access Web UI at http://localhost:5000
+python -m venv .venv && . .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+python scripts/generate_env.py                       # writes a git-ignored .env with random secrets
+python run.py                                        # http://localhost:5000
+python -m pytest -q
 ```
 
-### Docker Compose (Hardened Multi-Container Stack)
+**Docker Compose (app + PostgreSQL, optional monitoring)**
 ```bash
-# Build and run application and PostgreSQL database
-docker compose up --build -d
-
-# Verify container health and non-root execution
-docker compose ps
-curl http://localhost:5000/api/v1/health
+python scripts/generate_env.py
+docker compose up -d --build                         # http://localhost:5000
+docker compose --profile monitoring up -d            # + Prometheus :9090, Grafana :3000
 ```
 
-### Automated Test Suite Execution (21 Tests, 100% Pass)
+**Kubernetes (Docker Desktop / minikube / kind)**
 ```bash
-python -m pytest -v
+./scripts/deploy_k8s.sh                              # Windows: .\scripts\deploy_k8s.ps1
+kubectl port-forward svc/helpdesk-web-service 5000:5000 -n helpdesk-prod
 ```
+The deploy script builds the image, creates the Secret with fresh random values (never stored in git),
+applies the manifests and waits for the rollout. `--rotate` / `-Rotate` rotates the application secrets.
 
----
+## Security checks you can run locally
 
-## 5. Security Pipeline & Demonstration Commands
-
-### 1. Demonstrate Pipeline Blocking on Secret Leak
 ```bash
-python scripts/run_security_pipeline.py --simulate-leak
-# Result: Gitleaks halts pipeline with Exit Code 1 (Masks secret value)
-```
-
-### 2. Demonstrate Pipeline Passing in Remediated State
-```bash
-python scripts/run_security_pipeline.py --remediated
-# Result: All 5 security gates pass with Exit Code 0
-```
-
-### 3. Demonstrate DAST Dynamic Confirmation (Before vs After Remediation)
-```bash
-python -m pytest tests/test_dast_suite.py -v
-# Confirms SQLi, XSS, IDOR before remediation; verifies zero vulnerabilities after.
-```
-
-### 4. Audit Kubernetes Manifests
-```bash
+python scripts/run_security_pipeline.py              # real Gitleaks, Semgrep, Trivy (+ tests, k8s audit)
+python scripts/demo_inject.py secret plant           # prepared fictional leak -> pipeline BLOCKED
+python scripts/demo_inject.py secret remove          # fixed -> pipeline PASSED
+python dast/run_dast.py --target http://localhost:5000
 python scripts/validate_k8s_manifests.py
-# Validates securityContext, NetworkPolicy default-deny, and secret decoupling.
 ```
+Scanners are used from PATH, or through their official Docker images when not installed.
 
-### 5. Check Prometheus Telemetry & Intrusion Metrics
-```bash
-curl -s http://localhost:5000/metrics | grep helpdesk_security_attacks
-```
+## Fictional demo accounts
 
----
+Seeded test users of a lab application (not secrets of any real system):
 
-## 6. Project Deliverables Index
+| Role | Username | Password |
+| :--- | :--- | :--- |
+| Admin | `admin` | `AdminPass2026!` |
+| User | `alice` | `AliceSecure#1` |
+| User | `bob` | `BobSupport$2` |
+| User | `carol` | `CarolQA#2026` |
 
-- 📄 **Final Security Report (8 Pages, PDF):** [`SecDesk_DevSecOps_Security_Report.pdf`](SecDesk_DevSecOps_Security_Report.pdf)
-- 📄 **Architecture Diagram (PDF):** [`DevSecOps_HelpDesk_Architecture_Diagram.pdf`](DevSecOps_HelpDesk_Architecture_Diagram.pdf)
-- 📘 **Mandatory Final Demonstration Guide (8-10 min):** [`docs/final_demonstration_guide.md`](docs/final_demonstration_guide.md)
-- 📊 **Presentation Slides Outline:** [`docs/presentation_slides.md`](docs/presentation_slides.md)
-- 🛡️ **STRIDE Threat Model:** [`docs/threat_model_stride.md`](docs/threat_model_stride.md)
-- 🔍 **Pre-Remediation Vulnerability Dossier:** [`docs/vulnerability_catalog.md`](docs/vulnerability_catalog.md)
-- 🛑 **CI/CD Security Blocking Policy:** [`docs/security_blocking_policy.md`](docs/security_blocking_policy.md)
-- 🔑 **Secret Management & 3-Step Rotation Runbook:** [`docs/secret_management_and_rotation.md`](docs/secret_management_and_rotation.md)
-- 🚨 **Incident Response Plan & Runbook:** [`docs/incident_response_plan.md`](docs/incident_response_plan.md)
-- ☸️ **Kubernetes Manifests:** [`k8s/`](k8s/) (Namespace, Deployment, Service, ConfigMap, Secrets, NetworkPolicy, Kyverno)
-- 🔄 **Pipelines:** [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) and [`.gitlab-ci.yml`](.gitlab-ci.yml)
-- 🎯 **Automated DAST Scanner:** [`dast/run_dast.py`](dast/run_dast.py) and [`dast/zap-baseline.conf`](dast/zap-baseline.conf)
+## Documentation
 
----
+- Security report (PDF): [`SecDesk_DevSecOps_Security_Report.pdf`](SecDesk_DevSecOps_Security_Report.pdf)
+- Live demo script: [`docs/final_demonstration_guide.md`](docs/final_demonstration_guide.md) - slides outline: [`docs/presentation_slides.md`](docs/presentation_slides.md)
+- Vulnerabilities before/after: [`docs/vulnerability_catalog.md`](docs/vulnerability_catalog.md) - raw tool output: [`docs/evidence/`](docs/evidence/)
+- Threat model: [`docs/threat_model_stride.md`](docs/threat_model_stride.md) - blocking policy: [`docs/security_blocking_policy.md`](docs/security_blocking_policy.md)
+- Secrets & rotation: [`docs/secret_management_and_rotation.md`](docs/secret_management_and_rotation.md) - incident response: [`docs/incident_response_plan.md`](docs/incident_response_plan.md)
 
-## 7. Repository File Tree
+## Repository layout
 
 ```
-DevSecOps/
-├── .github/workflows/devsecops.yml # GitHub Actions Automated Pipeline
-├── .gitlab-ci.yml                  # GitLab CI Automated Pipeline (Recommended Tool)
-├── .gitleaks.toml                  # Gitleaks Secret Scanning Configuration & Rules
-├── .semgrep.yml                    # Semgrep SAST Custom OWASP Top 10 Rules
-├── trivy.yaml                      # Trivy Dependency & Image Scanner Configuration
-├── Dockerfile                      # Hardened Multi-Stage Dockerfile (Alpine, Non-root UID 10001)
-├── docker-compose.yml              # Multi-tier stack (App + PostgreSQL) with securityContext
-├── .dockerignore                   # Build exclusion rules preventing artifact leakage
-├── .gitignore                      # Git repository exclusion rules
-├── .env.example                    # Environment variable template with fictional mocks
-├── pytest.ini                      # Pytest runner configuration
-├── requirements.txt                # Pinned production and test dependencies
-├── run.py                          # WSGI application entry point
-├── README.md                       # Comprehensive platform documentation
-│
-├── app/                            # Application Source Code
-│   ├── __init__.py                 # Flask factory, context processors & DB init
-│   ├── config.py                   # App configuration & remediation toggle
-│   ├── database.py                 # Relational database schema & connection handlers
-│   ├── seed_data.py                # Fictional users, tickets & audit seed data
-│   ├── metrics.py                  # Prometheus metrics (/metrics) & structured JSON logging
-│   ├── routes/
-│   │   ├── auth.py                 # Authentication, registration & RBAC guards
-│   │   ├── tickets.py              # Ticket management, comments & admin triage
-│   │   └── api.py                  # REST API & deliberate vulnerability endpoints
-│   ├── static/css/style.css        # Responsive custom stylesheet
-│   └── templates/                  # Jinja2 HTML Templates
-│       ├── base.html               # Master layout
-│       ├── index.html              # Landing page
-│       ├── login.html              # Sign in portal
-│       ├── register.html           # User registration
-│       ├── dashboard.html          # Ticket metrics & search
-│       ├── create_ticket.html      # Ticket submission form
-│       ├── ticket_detail.html      # Details & comment thread
-│       └── admin.html              # Global triage & audit log
-│
-├── dast/                           # Dynamic Application Security Testing
-│   ├── run_dast.py                 # Automated Python DAST exploitation engine
-│   └── zap-baseline.conf           # OWASP ZAP baseline scan configuration
-│
-├── docs/                           # Formal Technical Documentation
-│   ├── final_demonstration_guide.md # Minute-by-minute 8-10 min demonstration guide
-│   ├── presentation_slides.md      # Presentation slides structure and speaker notes
-│   ├── threat_model_stride.md      # STRIDE threat model & OWASP Top 10 mapping
-│   ├── vulnerability_catalog.md    # Pre-remediation flaw catalog & PoCs
-│   ├── security_blocking_policy.md # Written and justified CI/CD blocking policy
-│   ├── secret_management_and_rotation.md # 3-step emergency rotation runbook
-│   └── incident_response_plan.md   # 5-phase Incident Response Runbook
-│
-├── k8s/                            # Kubernetes Hardened Manifests
-│   ├── 00-namespace.yaml           # Restricted PodSecurity namespace
-│   ├── 01-secret.yaml              # Decoupled Kubernetes Secret
-│   ├── 02-configmap.yaml           # Application ConfigMap
-│   ├── 03-postgres-pvc.yaml        # PersistentVolumeClaim for PostgreSQL
-│   ├── 04-postgres-deployment.yaml # Hardened PostgreSQL Deployment & Service
-│   ├── 05-app-deployment.yaml      # Hardened App Deployment (read-only rootfs, UID 10001)
-│   ├── 06-app-service.yaml         # ClusterIP / NodePort Service
-│   ├── 07-network-policy.yaml      # Zero-trust default-deny NetworkPolicies
-│   └── 08-kyverno-admission-policy.yaml # Kyverno Admission Control ClusterPolicy (Bonus)
-│
-├── observability/                  # Telemetry & Monitoring Stack
-│   ├── prometheus.yml              # Prometheus scrape configuration
-│   ├── alert_rules.yml             # Intrusion & anomaly alert rules
-│   ├── loki-config.yaml            # Grafana Loki log ingestion config
-│   ├── promtail-config.yaml        # Promtail log pipeline config
-│   └── grafana_dashboard.json      # Pre-built Grafana telemetry dashboard
-│
-├── scripts/                        # Automation & Verification Scripts
-│   ├── run_security_pipeline.py    # Local multi-stage pipeline verification engine
-│   ├── validate_k8s_manifests.py   # Kubernetes manifest compliance auditor
-│   ├── deploy_k8s.sh               # Bash deployment script for Minikube / kind
-│   └── deploy_k8s.ps1              # PowerShell deployment script for Windows
-│
-└── tests/                          # Automated Pytest Suite (21 Tests Passing)
-    ├── test_auth.py                # Authentication & RBAC enforcement tests
-    ├── test_tickets.py             # Ticket management workflow tests
-    ├── test_vulnerabilities.py     # PoC exploitation tests for deliberate flaws
-    ├── test_container_security.py  # Dockerfile & Docker Compose security checks
-    ├── test_remediation.py         # Post-remediation verification tests
-    └── test_dast_suite.py          # Dynamic confirmation tests before & after fix
+app/                 Flask app (routes, templates, static/js, database layer, metrics)
+dast/                DAST probes + OWASP ZAP baseline rules
+k8s/                 namespace, configmap, PostgreSQL, app, service, NetworkPolicies, Kyverno; Secret example (no values)
+observability/       Prometheus config + alert rules, Grafana provisioning + dashboard, Loki/Promtail configs
+scripts/             deploy_k8s.(sh|ps1), generate_env.py, run_security_pipeline.py, demo_inject.py, validate_k8s_manifests.py
+tests/               unit, security-regression, container, DAST-over-HTTP and PostgreSQL tests
+docs/                report sources, runbooks, evidence
+.github/workflows/   GitHub Actions pipeline (actions pinned by commit SHA)
+.gitlab-ci.yml       equivalent GitLab CI pipeline
+.gitleaks.toml / .gitleaksignore / .semgrep.yml / trivy.yaml / .pre-commit-config.yaml
 ```
+
+## Limitations
+
+A green pipeline does not mean the application is secure. Known residual risks: no anti-CSRF tokens (SameSite=Lax
+cookies mitigate), no login rate limiting (failed logins are detected and alerted), `/metrics` is unauthenticated inside
+the cluster, no TLS on the local cluster, and the old fictional secrets remain in git history (rotated, not purged).
+See the security report, section 12.
+
+*AI use: an AI assistant (Anthropic Claude) was used for code review, remediation, pipeline configuration and
+documentation; all results were verified by re-running the tests and scanners.*
