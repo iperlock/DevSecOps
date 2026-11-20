@@ -51,8 +51,8 @@ htmlcov/
 *~
 
 # PDF generation scripts
-build_*.py
-generate_*.py
+/build_*.py
+/generate_*.py
 
 # DAST / scanner outputs
 dast/dast_report.json
