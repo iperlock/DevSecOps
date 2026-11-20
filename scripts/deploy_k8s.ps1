@@ -28,7 +28,12 @@ if (Get-Command minikube -ErrorAction SilentlyContinue) {
     minikube status *> $null
     if ($LASTEXITCODE -eq 0) { Write-Host "[*] Loading image into Minikube"; Invoke-Checked { minikube image load $IMAGE } }
 } elseif (Get-Command kind -ErrorAction SilentlyContinue) {
-    if (kind get clusters) { Write-Host "[*] Loading image into kind"; Invoke-Checked { kind load docker-image $IMAGE } }
+    if (kind get clusters) {
+        # load into the cluster kubectl points at (context "kind-<name>"), not kind's default name
+        $kindName = (kubectl config current-context) -replace '^kind-', ''
+        Write-Host "[*] Loading image into kind cluster '$kindName'"
+        Invoke-Checked { kind load docker-image $IMAGE --name $kindName }
+    }
 }   # Docker Desktop Kubernetes shares the local image store
 
 Invoke-Checked { kubectl apply -f k8s/00-namespace.yaml }

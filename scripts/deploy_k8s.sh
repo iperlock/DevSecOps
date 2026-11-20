@@ -20,7 +20,10 @@ docker build -t "$IMAGE" .
 if command -v minikube >/dev/null 2>&1 && minikube status >/dev/null 2>&1; then
   echo "[*] Loading image into Minikube"; minikube image load "$IMAGE"
 elif command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -q .; then
-  echo "[*] Loading image into kind"; kind load docker-image "$IMAGE"
+  # load into the cluster kubectl points at (context "kind-<name>"), not kind's default name
+  CTX="$(kubectl config current-context)"
+  KIND_NAME="${KIND_CLUSTER_NAME:-${CTX#kind-}}"
+  echo "[*] Loading image into kind cluster '$KIND_NAME'"; kind load docker-image "$IMAGE" --name "$KIND_NAME"
 fi   # Docker Desktop Kubernetes shares the local image store
 
 kubectl apply -f k8s/00-namespace.yaml
