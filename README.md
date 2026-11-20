@@ -116,5 +116,7 @@ cookies mitigate), no login rate limiting (failed logins are detected and alerte
 the cluster, no TLS on the local cluster, and the old fictional secrets remain in git history (rotated, not purged).
 See the security report, section 12.
 
-*AI use: an AI assistant (Anthropic Claude) was used for code review, remediation, pipeline configuration and
-documentation; all results were verified by re-running the tests and scanners.*
+*AI use: the team designed and built SecDesk, its pipelines, deployment and documentation across milestones 1-7.
+For the final review, an AI assistant (Anthropic Claude) was used to audit the repository and to help implement and
+document the resulting fixes. The team reviewed every change and verified the results by re-running the tests,
+scanners and DAST.*
